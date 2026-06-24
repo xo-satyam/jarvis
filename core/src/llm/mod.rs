@@ -7,6 +7,9 @@
 //! backend keeps the whole pipeline runnable and unit-testable offline.
 
 pub mod download;
+pub mod ollama;
+
+pub use ollama::OllamaBackend;
 
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};

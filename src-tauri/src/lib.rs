@@ -28,8 +28,22 @@ pub fn run() {
     let settings = Settings::load();
     let memory_path = platform::data_dir().join("memory.db");
     std::fs::create_dir_all(platform::data_dir()).ok();
-    let manager = JarvisManager::new(settings.clone(), memory_path.to_str().unwrap_or(":memory:"))
-        .expect("failed to start JARVIS core");
+
+    // Pick a real local LLM (Ollama) when it's running, else the offline stub.
+    let ollama = jarvis_core::llm::OllamaBackend::new();
+    let backend: Box<dyn jarvis_core::llm::LlmBackend> = if ollama.is_available() {
+        tracing::info!("using Ollama local LLM backend");
+        Box::new(ollama)
+    } else {
+        tracing::info!("Ollama not detected; using offline stub backend");
+        Box::new(jarvis_core::llm::StubBackend::default())
+    };
+    let manager = JarvisManager::new_with_backend(
+        settings.clone(),
+        memory_path.to_str().unwrap_or(":memory:"),
+        backend,
+    )
+    .expect("failed to start JARVIS core");
 
     // Start the local observability dashboard (loopback only).
     jarvis_core::observability::dashboard::serve(settings.advanced.dashboard_port).ok();

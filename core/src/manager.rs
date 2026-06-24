@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use crate::agent;
 use crate::error::Result;
-use crate::llm::{LlmEngine, ModelTier, SamplingParams, StubBackend};
+use crate::llm::{LlmBackend, LlmEngine, ModelTier, SamplingParams, StubBackend};
 use crate::memory::{MemoryStore, Role};
 use crate::observability::{Metrics, new_trace_id};
 use crate::personality::Personality;
@@ -55,11 +55,22 @@ struct PendingConfirm {
 }
 
 impl JarvisManager {
-    /// Build a manager. `memory_path` is ":memory:" for tests or a file path.
+    /// Build a manager with the deterministic stub backend (used by tests).
+    /// `memory_path` is ":memory:" for tests or a file path.
     pub fn new(settings: Settings, memory_path: &str) -> Result<Arc<Self>> {
+        Self::new_with_backend(settings, memory_path, Box::new(StubBackend::default()))
+    }
+
+    /// Build a manager with a specific LLM backend (the shell picks Ollama when
+    /// available, else the stub).
+    pub fn new_with_backend(
+        settings: Settings,
+        memory_path: &str,
+        backend: Box<dyn LlmBackend>,
+    ) -> Result<Arc<Self>> {
         let tier = ModelTier::from_str(&settings.models.reasoning_tier);
         let llm = LlmEngine::new(
-            Box::new(StubBackend::default()),
+            backend,
             tier,
             settings.models.unload_idle_minutes,
             settings.models.keep_loaded,

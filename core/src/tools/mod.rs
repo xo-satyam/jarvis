@@ -80,6 +80,7 @@ impl ToolRegistry {
         reg.register(Box::new(system::AppLaunchTool));
         // Web
         reg.register(Box::new(web::WebSearchTool));
+        reg.register(Box::new(web::WeatherTool));
         // Files
         reg.register(Box::new(files::FileReadTool));
         reg.register(Box::new(files::FileSearchTool));

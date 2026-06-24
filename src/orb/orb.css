@@ -7,27 +7,20 @@
   --green: #36d399;
   --red: #ff5b6b;
   --dim: #1b2730;
-  --orb-size: 88px;
+  --orb-size: 72px;
 }
 
 * { box-sizing: border-box; }
 
 html, body {
   margin: 0;
+  width: 100%;
   height: 100%;
   background: transparent; /* transparent window; click-through in empty areas */
   overflow: hidden;
-  font: 13px -apple-system, system-ui, "Segoe UI", sans-serif;
-}
-
-.stage {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
+  font: 12px -apple-system, system-ui, "Segoe UI", sans-serif;
+  display: grid;
+  place-items: center;
 }
 
 .orb {
@@ -37,6 +30,7 @@ html, body {
   display: grid;
   place-items: center;
   will-change: transform, opacity;
+  cursor: grab;
 }
 
 .core {

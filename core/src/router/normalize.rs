@@ -14,6 +14,8 @@ pub fn normalize(input: &str) -> String {
     let lowered = input.to_lowercase();
     let cleaned: String = lowered
         .chars()
+        // Drop apostrophes entirely so "what's" → "whats" (not "what s").
+        .filter(|c| *c != '\'' && *c != '\u{2019}')
         .map(|c| if c.is_alphanumeric() || c.is_whitespace() { c } else { ' ' })
         .collect();
     let kept: Vec<&str> = cleaned
@@ -30,6 +32,7 @@ pub fn normalize_keep_args(input: &str) -> String {
     let lowered = input.trim().to_lowercase();
     let cleaned: String = lowered
         .chars()
+        .filter(|c| *c != '\'' && *c != '\u{2019}')
         .map(|c| if c.is_alphanumeric() || c.is_whitespace() { c } else { ' ' })
         .collect();
     cleaned.split_whitespace().collect::<Vec<_>>().join(" ")

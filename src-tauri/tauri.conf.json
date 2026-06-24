@@ -8,13 +8,14 @@
   },
   "app": {
     "withGlobalTauri": true,
+    "macOSPrivateApi": true,
     "windows": [
       {
         "label": "orb",
         "title": "JARVIS",
         "url": "orb/index.html",
-        "width": 140,
-        "height": 160,
+        "width": 96,
+        "height": 96,
         "transparent": true,
         "decorations": false,
         "alwaysOnTop": true,

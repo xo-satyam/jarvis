@@ -408,7 +408,7 @@ mod tests {
     #[test]
     fn conversation_ring_buffer() {
         let s = store();
-        s.mark_session(100);
+        s.mark_session(100).unwrap();
         s.add_turn(Role::User, "hello", None, 101).unwrap();
         s.add_turn(Role::Assistant, "Good evening, sir.", None, 102).unwrap();
         let turns = s.recent_turns(12).unwrap();

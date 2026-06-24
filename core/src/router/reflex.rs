@@ -39,10 +39,17 @@ const PARAM_PREFIXES: &[(&str, &str)] = &[
     ("open", "app.launch"),
     ("launch", "app.launch"),
     ("type", "input.type"),
+    ("weather in", "web.weather"),
+    ("weather for", "web.weather"),
+    ("weather", "web.weather"),
     ("search for", "web.search"),
     ("search", "web.search"),
     ("google", "web.search"),
 ];
+
+/// Prefixes for which an empty argument is still valid (e.g. bare "weather"
+/// auto-detects location). Other prefixes require an argument.
+const PARAM_ALLOW_EMPTY: &[&str] = &["web.weather"];
 
 pub struct ReflexEngine {
     exact: HashMap<&'static str, &'static str>,
@@ -96,6 +103,16 @@ impl ReflexEngine {
             ("battery", "system.battery"),
             ("battery level", "system.battery"),
             ("how much battery", "system.battery"),
+            ("weather", "web.weather"),
+            ("whats weather", "web.weather"),
+            ("what is weather", "web.weather"),
+            ("hows weather", "web.weather"),
+            ("how is weather", "web.weather"),
+            ("whats weather like", "web.weather"),
+            ("weather like", "web.weather"),
+            ("whats weather today", "web.weather"),
+            ("weather today", "web.weather"),
+            ("forecast", "web.weather"),
         ];
         for (k, v) in entries {
             exact.insert(*k, *v);
@@ -135,7 +152,7 @@ impl ReflexEngine {
         }
         if let Some((prefix, cmd, _)) = best {
             let arg = kept[prefix.len()..].trim().to_string();
-            if arg.is_empty() {
+            if arg.is_empty() && !PARAM_ALLOW_EMPTY.contains(&cmd) {
                 return None; // "open" with no target → let LLM ask
             }
             return Some(ReflexAction::Param { command: cmd, arg });
@@ -190,6 +207,18 @@ mod tests {
         // "search for cats" should bind "search for" not "search"
         let a = e.resolve("search for cats").unwrap();
         assert_eq!(a.arg(), Some("cats"));
+    }
+
+    #[test]
+    fn weather_with_and_without_location() {
+        let e = ReflexEngine::new();
+        let a = e.resolve("weather in London").unwrap();
+        assert_eq!(a.command(), "web.weather");
+        assert_eq!(a.arg(), Some("london"));
+        // bare "weather" is valid (auto-detect location); "weather <city>" too
+        assert_eq!(e.resolve("weather").unwrap().command(), "web.weather");
+        assert_eq!(e.resolve("what's the weather?").unwrap().command(), "web.weather");
+        assert_eq!(e.resolve("weather tokyo").unwrap().arg(), Some("tokyo"));
     }
 
     #[test]

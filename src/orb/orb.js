@@ -5,7 +5,6 @@
 
 const orb = document.getElementById("orb");
 const stepEl = document.getElementById("step");
-const caption = document.getElementById("caption");
 const waveCanvas = document.getElementById("wave");
 const wctx = waveCanvas.getContext("2d");
 
@@ -39,16 +38,9 @@ function applyState(payload) {
   }
   if (name === "error" && payload.message) {
     label = "Error: " + payload.message;
-    showCaption(payload.message);
+    orb.title = payload.message; // surfaced on hover; full text lives in panel
   }
   orb.setAttribute("aria-label", label);
-}
-
-function showCaption(text) {
-  caption.textContent = text;
-  caption.classList.add("show");
-  clearTimeout(showCaption._t);
-  showCaption._t = setTimeout(() => caption.classList.remove("show"), 4000);
 }
 
 // Live mic-level waveform (only meaningful while listening).
@@ -72,7 +64,7 @@ async function boot() {
   const { invoke } = window.__TAURI__.core;
 
   await listen("orb-state", (e) => applyState(e.payload));
-  await listen("jarvis-say", (e) => showCaption(e.payload));
+  await listen("jarvis-say", (e) => { orb.title = e.payload; });
   await listen("mic-level", (e) => {
     if (orb.classList.contains("state-listening")) drawWave(e.payload || 0);
   });
