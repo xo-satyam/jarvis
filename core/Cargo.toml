@@ -1,0 +1,32 @@
+[package]
+name = "jarvis-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+parking_lot.workspace = true
+once_cell.workspace = true
+rusqlite.workspace = true
+sysinfo.workspace = true
+reqwest.workspace = true
+sha2.workspace = true
+crossbeam-channel.workspace = true
+uuid.workspace = true
+dirs.workspace = true
+
+[features]
+default = []
+# Heavy native ML backends are opt-in so the core compiles & tests fast.
+llama = []
+whisper = []
+piper = []
+audio = []
+
+[dev-dependencies]
+tempfile = "3"

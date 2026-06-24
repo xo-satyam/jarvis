@@ -1,0 +1,13 @@
+/target
+**/target
+/src-tauri/gen
+/src-tauri/icons/*.icns
+/src-tauri/icons/*.ico
+*.db
+*.db-wal
+*.db-shm
+.DS_Store
+models/
+*.gguf
+*.onnx
+*.bin

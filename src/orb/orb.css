@@ -1,0 +1,119 @@
+/* Orb styling — GPU-composited CSS animations only, no JS animation frames
+   (Plan §10.1). Respects prefers-reduced-motion / color-scheme / contrast. */
+
+:root {
+  --cyan: #39c5cf;
+  --blue: #2b6cff;
+  --green: #36d399;
+  --red: #ff5b6b;
+  --dim: #1b2730;
+  --orb-size: 88px;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: transparent; /* transparent window; click-through in empty areas */
+  overflow: hidden;
+  font: 13px -apple-system, system-ui, "Segoe UI", sans-serif;
+}
+
+.stage {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.orb {
+  position: relative;
+  width: var(--orb-size);
+  height: var(--orb-size);
+  display: grid;
+  place-items: center;
+  will-change: transform, opacity;
+}
+
+.core {
+  position: absolute;
+  inset: 18%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, var(--cyan), var(--blue) 70%);
+  box-shadow: 0 0 24px rgba(57, 197, 207, 0.55);
+  transition: background 0.4s ease, box-shadow 0.4s ease, transform 0.3s ease;
+}
+
+.ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(57, 197, 207, 0.35);
+  transition: border-color 0.3s ease;
+}
+
+#wave { position: absolute; inset: 0; opacity: 0; transition: opacity 0.3s; }
+.step {
+  position: absolute; bottom: -2px; font-size: 10px; color: #fff;
+  background: rgba(0,0,0,.5); padding: 0 5px; border-radius: 6px; opacity: 0;
+}
+.caption {
+  color: #cdd9e5; max-width: 260px; text-align: center; opacity: 0;
+  transition: opacity .3s; text-shadow: 0 1px 2px rgba(0,0,0,.6);
+}
+.caption.show { opacity: 1; }
+
+/* ---------- States (Plan §10.2) ---------- */
+
+.state-hidden { opacity: 0; pointer-events: none; }
+
+.state-awake .core { animation: breathe 4s ease-in-out infinite; }
+.state-awake { opacity: 0.85; }
+
+.state-listening .core { background: radial-gradient(circle at 35% 30%, var(--cyan), #1f9fb0 70%); }
+.state-listening .ring { border-color: var(--cyan); animation: pulse 1.1s ease-out infinite; }
+.state-listening #wave { opacity: 1; }
+
+.state-thinking .core { animation: spin 2.4s linear infinite; background: conic-gradient(var(--cyan), var(--blue), var(--cyan)); }
+
+.state-executing .ring {
+  border-color: var(--blue);
+  background: conic-gradient(var(--blue) var(--progress, 0%), transparent 0);
+  border-radius: 50%;
+}
+.state-executing .step { opacity: 1; }
+
+.state-speaking .core { animation: speak 0.5s ease-in-out infinite alternate; }
+
+.state-success .core { background: radial-gradient(circle at 35% 30%, var(--green), #1ba97a 70%); animation: flash 0.5s ease; }
+.state-error .core { background: radial-gradient(circle at 35% 30%, var(--red), #c0392b 70%); animation: shake 0.3s ease; }
+.state-cancelled { opacity: 0.4; transition: opacity .3s; }
+
+@keyframes breathe { 0%,100% { transform: scale(0.96); opacity: .8; } 50% { transform: scale(1.04); opacity: 1; } }
+@keyframes pulse { 0% { transform: scale(1); opacity: .8; } 100% { transform: scale(1.5); opacity: 0; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes speak { from { transform: scale(0.97); } to { transform: scale(1.06); } }
+@keyframes flash { 0% { transform: scale(1); } 50% { transform: scale(1.15); } 100% { transform: scale(1); } }
+@keyframes shake { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+
+/* ---------- Accessibility ---------- */
+
+/* Reduced motion: opacity transitions only, no scale/rotate (Plan §10.4). */
+@media (prefers-reduced-motion: reduce) {
+  .orb, .core, .ring { animation: none !important; transition: opacity .3s ease !important; }
+}
+
+/* High contrast: use system colors, thicker outlines. */
+@media (prefers-contrast: more) {
+  .core { background: Highlight; box-shadow: none; }
+  .ring { border-color: CanvasText; border-width: 3px; }
+}
+
+/* Light mode caption legibility. */
+@media (prefers-color-scheme: light) {
+  .caption { color: #1a2530; }
+}

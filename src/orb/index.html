@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>JARVIS</title>
+  <link rel="stylesheet" href="orb.css" />
+</head>
+<body>
+  <!-- The entire visual interface: one animated orb (Plan §10). -->
+  <main class="stage" data-tauri-drag-region>
+    <div
+      id="orb"
+      class="orb state-hidden"
+      role="status"
+      aria-live="polite"
+      aria-label="JARVIS is sleeping"
+    >
+      <div class="core"></div>
+      <div class="ring"></div>
+      <canvas id="wave" width="88" height="88" aria-hidden="true"></canvas>
+      <div class="step" id="step" aria-hidden="true"></div>
+    </div>
+    <div id="caption" class="caption" aria-hidden="true"></div>
+  </main>
+  <script src="orb.js"></script>
+</body>
+</html>

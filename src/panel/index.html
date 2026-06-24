@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>JARVIS — Settings</title>
+  <link rel="stylesheet" href="panel.css" />
+</head>
+<body>
+  <header><h1>J.A.R.V.I.S.</h1><span id="status" class="pill">idle</span></header>
+
+  <nav aria-label="Sections">
+    <button class="tab" data-tab="talk" aria-selected="true">Talk</button>
+    <button class="tab" data-tab="activation">Activation</button>
+    <button class="tab" data-tab="voice">Voice</button>
+    <button class="tab" data-tab="models">Models</button>
+    <button class="tab" data-tab="privacy">Privacy</button>
+  </nav>
+
+  <main>
+    <!-- Quick text interaction (everything is accessible without voice). -->
+    <section id="talk" class="panel">
+      <label for="utterance">Ask JARVIS</label>
+      <div class="row">
+        <input id="utterance" type="text" placeholder="what time is it" autocomplete="off" />
+        <button id="send">Send</button>
+      </div>
+      <pre id="reply" class="reply" aria-live="polite"></pre>
+      <div id="confirm" class="confirm" hidden>
+        <span id="confirm-text"></span>
+        <button id="yes">Yes</button><button id="no">No</button>
+      </div>
+    </section>
+
+    <section id="activation" class="panel" hidden>
+      <label for="hotkey">Global hotkey</label>
+      <input id="hotkey" data-path="activation.hotkey" type="text" />
+      <label><input id="wake" data-path="activation.wake_word_enabled" type="checkbox" /> Enable wake word</label>
+      <label for="sleep">Sleep timer (seconds)</label>
+      <input id="sleep" data-path="activation.sleep_timer_seconds" type="number" min="30" />
+    </section>
+
+    <section id="voice" class="panel" hidden>
+      <label for="stt">STT model</label>
+      <select id="stt" data-path="voice.stt_model"><option>tiny</option><option>base</option><option>small</option></select>
+      <label for="tts">TTS voice</label>
+      <input id="tts" data-path="voice.tts_voice" type="text" />
+      <label for="speed">Speed</label>
+      <input id="speed" data-path="voice.tts_speed" type="range" min="0.5" max="2" step="0.1" />
+    </section>
+
+    <section id="models" class="panel" hidden>
+      <label for="tier">Reasoning tier</label>
+      <select id="tier" data-path="models.reasoning_tier"><option value="3b">Fast (3B)</option><option value="8b">Reasoning (8B)</option></select>
+      <label><input id="keep" data-path="models.keep_loaded" type="checkbox" /> Keep model loaded</label>
+      <label for="idle">Unload after idle (minutes)</label>
+      <input id="idle" data-path="models.unload_idle_minutes" type="number" min="1" />
+    </section>
+
+    <section id="privacy" class="panel" hidden>
+      <label><input data-path="privacy.screen_capture_enabled" type="checkbox" /> Allow screen capture</label>
+      <label><input data-path="privacy.conversation_history_enabled" type="checkbox" /> Keep conversation history</label>
+      <label><input data-path="privacy.analytics_enabled" type="checkbox" /> Analytics (off by default)</label>
+      <button id="forget">Forget everything</button>
+    </section>
+  </main>
+
+  <footer><button id="save">Save settings</button><span id="saved" class="ok"></span></footer>
+  <script src="panel.js"></script>
+</body>
+</html>
