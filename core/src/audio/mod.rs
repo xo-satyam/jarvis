@@ -31,6 +31,19 @@ pub trait TtsBackend: Send + Sync {
     fn stop(&mut self);
 }
 
+/// Silent TTS backend (default; used by tests so no audio is produced).
+#[derive(Default)]
+pub struct NoopTts;
+impl TtsBackend for NoopTts {
+    fn name(&self) -> &str {
+        "noop-tts"
+    }
+    fn speak(&mut self, _text: &str, _speed: f32) -> Result<()> {
+        Ok(())
+    }
+    fn stop(&mut self) {}
+}
+
 /// Deterministic STT stub for offline tests.
 #[derive(Default)]
 pub struct StubStt;

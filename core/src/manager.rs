@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::agent;
+use crate::audio::{NoopTts, TtsBackend};
 use crate::error::Result;
 use crate::llm::{LlmBackend, LlmEngine, ModelTier, SamplingParams, StubBackend};
 use crate::memory::{MemoryStore, Role};
@@ -44,6 +45,8 @@ pub struct JarvisManager {
     personality: Mutex<Personality>,
     power: Mutex<PowerManager>,
     sink: Mutex<Option<StateSink>>,
+    /// Text-to-speech for spoken replies (system voice; Piper when enabled).
+    tts: Mutex<Box<dyn TtsBackend>>,
     /// Pending confirmation: command awaiting a yes/no (ASK gates).
     pending: Mutex<Option<PendingConfirm>>,
 }
@@ -87,8 +90,34 @@ impl JarvisManager {
             personality: Mutex::new(Personality::default()),
             power: Mutex::new(PowerManager::default()),
             sink: Mutex::new(None),
+            // Silent by default (tests produce no audio); the shell installs
+            // the system voice via `set_tts_backend`.
+            tts: Mutex::new(Box::new(NoopTts)),
             pending: Mutex::new(None),
         }))
+    }
+
+    /// Install a TTS backend (the Tauri shell sets the OS system voice; Piper
+    /// when the `piper` feature is enabled).
+    pub fn set_tts_backend(&self, backend: Box<dyn TtsBackend>) {
+        *self.tts.lock() = backend;
+    }
+
+    /// Speak a reply aloud through the active TTS backend, honoring the privacy/
+    /// TTS settings. Non-blocking (the OS voice runs async).
+    pub fn speak(&self, text: &str) {
+        if text.trim().is_empty() {
+            return;
+        }
+        let speed = self.settings.read().voice.tts_speed;
+        if let Err(e) = self.tts.lock().speak(text, speed) {
+            tracing::warn!("TTS failed: {e}");
+        }
+    }
+
+    /// Stop any in-flight speech (barge-in on a new activation).
+    pub fn stop_speaking(&self) {
+        self.tts.lock().stop();
     }
 
     pub fn set_state_sink(&self, sink: StateSink) {
@@ -115,9 +144,17 @@ impl JarvisManager {
     }
 
     /// Activate (hotkey/triple-press): Hidden → Awake → Listening.
+    /// Cancels any in-flight speech (barge-in).
     pub fn activate(&self) {
+        self.stop_speaking();
         self.set_state(OrbState::Awake);
         self.set_state(OrbState::Listening { level: 0.0 });
+    }
+
+    /// Show the orb in its resting visible state (used on app launch so the
+    /// GUI is actually visible rather than hidden/transparent).
+    pub fn wake(&self) {
+        self.set_state(OrbState::Awake);
     }
 
     /// Handle a confirmation answer ("yes"/"no") for a pending gated action.
@@ -137,6 +174,7 @@ impl JarvisManager {
         }
         let args = ToolArgs { text: p.arg.clone(), json: None };
         let spoken = self.run_tool(&p.command, &args, &trace_id);
+        self.speak(&spoken);
         Reply { spoken, trace_id }
     }
 
@@ -165,6 +203,7 @@ impl JarvisManager {
         };
 
         self.memory.lock().add_turn(Role::Assistant, &spoken, Some(&trace_id), now_secs()).ok();
+        self.speak(&spoken);
         self.set_state(OrbState::Awake);
         Reply { spoken, trace_id }
     }

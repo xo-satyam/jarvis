@@ -30,7 +30,8 @@
         "url": "panel/index.html",
         "width": 640,
         "height": 560,
-        "visible": false,
+        "visible": true,
+        "center": true,
         "resizable": true
       }
     ],

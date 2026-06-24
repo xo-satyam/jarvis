@@ -45,6 +45,11 @@ pub fn run() {
     )
     .expect("failed to start JARVIS core");
 
+    // Speak replies aloud through the OS system voice (Piper when enabled).
+    manager.set_tts_backend(Box::new(jarvis_core::audio::SystemTtsBackend::new(
+        platform::current(),
+    )));
+
     // Start the local observability dashboard (loopback only).
     jarvis_core::observability::dashboard::serve(settings.advanced.dashboard_port).ok();
 
@@ -63,6 +68,20 @@ pub fn run() {
             // Register the activation hotkey + tray icon.
             tray::setup_tray(app)?;
             commands::register_hotkey(&handle, manager.clone(), &settings.activation.hotkey);
+
+            // Make the orb visible on launch (otherwise the transparent window
+            // shows nothing), park it in the top-right corner, and bring the
+            // control panel forward so there's an immediately usable GUI.
+            use tauri::Manager as _;
+            if let Some(orb) = app.get_webview_window("orb") {
+                position_orb_top_right(&orb);
+                let _ = orb.show();
+            }
+            manager.wake();
+            if let Some(panel) = app.get_webview_window("panel") {
+                let _ = panel.show();
+                let _ = panel.set_focus();
+            }
 
             // Periodic tick: idle model unload + metric refresh.
             let tick_mgr = manager.clone();
@@ -85,4 +104,18 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running JARVIS");
+}
+
+/// Park the orb in the top-right corner of the primary monitor (Plan §10.1).
+fn position_orb_top_right(orb: &tauri::WebviewWindow) {
+    use tauri::{LogicalPosition, PhysicalSize};
+    if let Ok(Some(monitor)) = orb.primary_monitor() {
+        let scale = monitor.scale_factor();
+        let screen: PhysicalSize<u32> = *monitor.size();
+        let win = orb.outer_size().unwrap_or(PhysicalSize::new(96, 96));
+        let margin = 24.0;
+        let x = (screen.width as f64 / scale) - (win.width as f64 / scale) - margin;
+        let y = margin + 8.0;
+        let _ = orb.set_position(LogicalPosition::new(x, y));
+    }
 }
