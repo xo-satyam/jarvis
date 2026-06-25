@@ -151,7 +151,12 @@ impl ReflexEngine {
             }
         }
         if let Some((prefix, cmd, _)) = best {
-            let arg = kept[prefix.len()..].trim().to_string();
+            let mut arg = kept[prefix.len()..].trim().to_string();
+            // Drop trailing politeness/fillers ("open safari for me" → "safari")
+            // for everything except literal typing, which must stay verbatim.
+            if cmd != "input.type" {
+                arg = strip_trailing_fillers(&arg);
+            }
             if arg.is_empty() && !PARAM_ALLOW_EMPTY.contains(&cmd) {
                 return None; // "open" with no target → let LLM ask
             }
@@ -159,6 +164,20 @@ impl ReflexEngine {
         }
         None
     }
+}
+
+/// Remove trailing filler words that aren't part of the real argument.
+fn strip_trailing_fillers(s: &str) -> String {
+    const STOP: &[&str] = &["for", "me", "please", "now", "right", "today", "currently"];
+    let mut words: Vec<&str> = s.split_whitespace().collect();
+    while let Some(last) = words.last() {
+        if STOP.contains(last) {
+            words.pop();
+        } else {
+            break;
+        }
+    }
+    words.join(" ")
 }
 
 #[cfg(test)]

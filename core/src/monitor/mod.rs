@@ -33,12 +33,23 @@ pub fn system_snapshot() -> SystemSnapshot {
     SystemSnapshot { cpu_percent: cpu, used_ram_gb: used, total_ram_gb: total }
 }
 
-/// Battery snapshot. `sysinfo` doesn't expose battery on all platforms; this
-/// returns None where unavailable. The Tauri shell can supply a richer reading
-/// from OS power APIs.
+/// Battery snapshot via the OS. macOS uses `pmset -g batt`; other platforms
+/// return None until wired. Tests cover the recommendation logic below.
 pub fn battery_snapshot() -> Option<BatterySnapshot> {
-    // Platform power APIs are wired in the shell; core returns None by default
-    // rather than guess. Tests cover the recommendation logic below.
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::process::Command::new("pmset").args(["-g", "batt"]).output().ok()?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        // e.g. "...drawing from 'AC Power'\n -InternalBattery-0 ... 85%; charging; ..."
+        let percent = text
+            .split('%')
+            .next()
+            .and_then(|s| s.rsplit(|c: char| !c.is_ascii_digit()).next())
+            .and_then(|s| s.parse::<u8>().ok())?;
+        let on_ac = text.contains("AC Power") || text.contains("charging") || text.contains("charged");
+        return Some(BatterySnapshot { percent, on_ac });
+    }
+    #[allow(unreachable_code)]
     None
 }
 

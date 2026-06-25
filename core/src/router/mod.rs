@@ -70,8 +70,13 @@ impl Router {
             return Route::Control(ci);
         }
 
-        // Layer 1 — reflex.
+        // Layer 1 — reflex (exact + parameterized).
         if let Some(action) = self.reflex.resolve(raw) {
+            return Route::Reflex(action);
+        }
+        // Layer 1b — fuzzy keyword intents for natural voice phrasing
+        // ("how's the weather today", "what's the time right now").
+        if let Some(action) = fuzzy_intent(raw) {
             return Route::Reflex(action);
         }
 
@@ -104,6 +109,79 @@ fn control_intent(norm: &str) -> Option<ControlIntent> {
         "conserve battery" | "save battery" => Some(ControlIntent::ConserveBattery),
         _ => None,
     }
+}
+
+/// Keyword-based intent matcher for natural voice phrasing. Runs after exact
+/// reflex misses, before falling to the LLM. Maps loose utterances onto the
+/// same tool commands so JARVIS actually *does* something.
+fn fuzzy_intent(raw: &str) -> Option<ReflexAction> {
+    let n = normalize::normalize_keep_args(raw); // lowercase, apostrophes dropped
+    let has = |w: &str| n.contains(w);
+
+    if has("weather") || has("forecast") || has("temperature") {
+        let loc = extract_location(&n);
+        return Some(if loc.is_empty() {
+            ReflexAction::Fixed("web.weather")
+        } else {
+            ReflexAction::Param { command: "web.weather", arg: loc }
+        });
+    }
+    if has("time") {
+        return Some(ReflexAction::Fixed("system.time"));
+    }
+    if has("what day") || has("date") || has("today") {
+        return Some(ReflexAction::Fixed("system.date"));
+    }
+    if has("battery") || has("charge") {
+        return Some(ReflexAction::Fixed("system.battery"));
+    }
+    if has("cpu") || has("memory") || has("ram") || has("system info") || has("how is my computer") {
+        return Some(ReflexAction::Fixed("system.info"));
+    }
+    if has("mute") {
+        return Some(ReflexAction::Fixed("system.mute"));
+    }
+    if has("volume up") || has("louder") || has("turn it up") || has("turn up") {
+        return Some(ReflexAction::Fixed("system.volume_up"));
+    }
+    if has("volume down") || has("quieter") || has("turn it down") || has("turn down") {
+        return Some(ReflexAction::Fixed("system.volume_down"));
+    }
+    // "open/launch <app>" embedded anywhere ("can you open safari").
+    for marker in [" open ", " launch ", "open ", "launch "] {
+        if let Some(idx) = n.find(marker) {
+            let app = n[idx + marker.len()..].trim();
+            let app = strip_trailing(app);
+            if !app.is_empty() {
+                return Some(ReflexAction::Param { command: "app.launch", arg: app });
+            }
+        }
+    }
+    None
+}
+
+/// Pull a location out of "... in <place>" / "... for <place>".
+fn extract_location(n: &str) -> String {
+    for marker in [" in ", " for "] {
+        if let Some(idx) = n.find(marker) {
+            return strip_trailing(n[idx + marker.len()..].trim());
+        }
+    }
+    String::new()
+}
+
+/// Drop trailing filler words that confuse downstream tools.
+fn strip_trailing(s: &str) -> String {
+    const STOP: &[&str] = &["right", "now", "today", "please", "for", "me", "like", "currently"];
+    let mut words: Vec<&str> = s.split_whitespace().collect();
+    while let Some(last) = words.last() {
+        if STOP.contains(last) {
+            words.pop();
+        } else {
+            break;
+        }
+    }
+    words.join(" ")
 }
 
 fn is_screen_question(norm: &str) -> bool {

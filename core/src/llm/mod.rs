@@ -107,11 +107,27 @@ impl LlmBackend for StubBackend {
         self.loaded.is_some()
     }
     fn complete(&mut self, messages: &[ChatMessage], _p: &SamplingParams) -> Result<String> {
-        let last = messages.iter().rev().find(|m| m.role == "user");
-        Ok(match last {
-            Some(m) => format!("[stub:{:?}] I understand you said: {}", self.loaded, m.content),
-            None => "[stub] (no user message)".into(),
-        })
+        let last = messages
+            .iter()
+            .rev()
+            .find(|m| m.role == "user")
+            .map(|m| m.content.to_lowercase())
+            .unwrap_or_default();
+        // Offline smalltalk so JARVIS still feels responsive without a model.
+        let reply = if last.contains("who are you") || last.contains("your name") || last.contains("about you") || last.contains("about yourself") {
+            "I'm JARVIS, your private on-device assistant, sir. I run entirely on this Mac — no cloud."
+        } else if last.contains("what can you do") || last.contains("help") || last.contains("commands") {
+            "I can tell you the time, date, weather, and battery, report system load, open apps, \
+             adjust volume, and search the web — all by voice, sir."
+        } else if last.contains("hello") || last.contains("hi ") || last.contains("hey") || last == "hi" {
+            "Good day, sir. How may I help?"
+        } else if last.contains("thank") {
+            "My pleasure, sir."
+        } else {
+            "For full conversation I'd need a local model running, sir — start Ollama and pull \
+             llama3.2. Meanwhile I can tell the time, weather, battery, open apps, and more."
+        };
+        Ok(reply.to_string())
     }
 }
 
@@ -217,7 +233,7 @@ mod tests {
         assert!(!e.is_loaded());
         let out = e.reason("hello", &[], &SamplingParams::default()).unwrap();
         assert!(e.is_loaded());
-        assert!(out.contains("hello"));
+        assert!(!out.is_empty());
     }
 
     #[test]
