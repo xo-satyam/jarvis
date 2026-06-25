@@ -382,7 +382,7 @@ mod tests {
     fn reflex_command_executes() {
         let m = mgr();
         let reply = m.handle_utterance("what time is it");
-        assert!(reply.spoken.contains("UTC"));
+        assert!(reply.spoken.contains(':')); // a clock time
     }
 
     #[test]

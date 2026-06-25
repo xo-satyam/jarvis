@@ -21,7 +21,7 @@ fn full_reflex_pipeline_emits_states_and_replies() {
     m.activate();
     let reply = m.handle_utterance("what time is it");
 
-    assert!(reply.spoken.contains("UTC"));
+    assert!(reply.spoken.contains(':')); // a clock time (local timezone)
     let seen = states.lock();
     assert!(seen.contains(&OrbStateName::Listening));
     assert!(seen.contains(&OrbStateName::Success));

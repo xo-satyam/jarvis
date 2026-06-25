@@ -34,8 +34,12 @@ pub fn run() {
     let memory_path = platform::data_dir().join("memory.db");
     std::fs::create_dir_all(platform::data_dir()).ok();
 
-    // Pick a real local LLM (Ollama) when it's running, else the offline stub.
+    // Pick a real local LLM (Ollama). If it's installed but not running, start
+    // `ollama serve` automatically so JARVIS reasons without manual setup.
     let ollama = jarvis_core::llm::OllamaBackend::new();
+    if !ollama.is_available() {
+        ensure_ollama_running();
+    }
     let backend: Box<dyn jarvis_core::llm::LlmBackend> = if ollama.is_available() {
         tracing::info!("using Ollama local LLM backend");
         Box::new(ollama)
@@ -117,6 +121,33 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running JARVIS");
+}
+
+/// If the `ollama` binary is installed but the server isn't up, launch
+/// `ollama serve` in the background and wait briefly for it to come online.
+fn ensure_ollama_running() {
+    use std::process::{Command, Stdio};
+    // Is the binary installed?
+    if Command::new("ollama").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_err() {
+        tracing::info!("ollama not installed; skipping auto-start");
+        return;
+    }
+    tracing::info!("starting `ollama serve` in the background");
+    let _ = Command::new("ollama")
+        .arg("serve")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    // Wait up to ~5s for the server to accept connections.
+    let probe = jarvis_core::llm::OllamaBackend::new();
+    for _ in 0..10 {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        if probe.is_available() {
+            tracing::info!("ollama is now running");
+            return;
+        }
+    }
+    tracing::warn!("ollama did not come online in time; using stub for now");
 }
 
 /// Park the orb in the top-right corner of the primary monitor (Plan §10.1).

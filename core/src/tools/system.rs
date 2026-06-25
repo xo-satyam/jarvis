@@ -22,9 +22,23 @@ impl Tool for TimeTool {
         low_risk()
     }
     fn execute(&self, _a: &ToolArgs) -> Result<ToolOutput> {
-        let secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-        let (h, m) = (((secs / 3600) % 24), (secs / 60) % 60);
-        Ok(ToolOutput::ok(format!("It's {:02}:{:02} UTC, sir.", h, m)))
+        // Local time via the OS `date` (honours the user's timezone). Falls
+        // back to a UTC computation only if `date` is unavailable.
+        let local = Command::new("date")
+            .arg("+%-I:%M %p %Z")
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let msg = match local {
+            Some(t) => format!("It's {t}, sir."),
+            None => {
+                let secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+                format!("It's {:02}:{:02} UTC, sir.", (secs / 3600) % 24, (secs / 60) % 60)
+            }
+        };
+        Ok(ToolOutput::ok(msg))
     }
 }
 
@@ -193,7 +207,7 @@ mod tests {
     #[test]
     fn time_tool_message() {
         let out = TimeTool.execute(&ToolArgs::none()).unwrap();
-        assert!(out.message.contains("UTC"));
+        assert!(out.message.contains(':')); // a clock time, local or UTC
         assert!(out.verified);
     }
 
