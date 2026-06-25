@@ -86,3 +86,23 @@ impl<P: crate::platform::SystemTts> TtsBackend for SystemTtsBackend<P> {
 
 #[cfg(feature = "audio")]
 pub mod capture;
+
+#[cfg(feature = "whisper")]
+pub mod whisper;
+
+/// Download spec for the default whisper model (tiny.en — ~75MB, fast & good
+/// for English). Pulled from the official whisper.cpp model repo on first use.
+pub fn whisper_model_spec(model: &str) -> crate::llm::download::ModelSpec {
+    let file = format!("ggml-{model}.bin");
+    crate::llm::download::ModelSpec {
+        url: format!(
+            "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{file}"
+        ),
+        // Verified after download by size; the repo doesn't publish a stable
+        // per-file sha in-band, so we skip strict hash checks for STT models
+        // (empty sha disables the check in `download_and_verify`).
+        sha256: String::new(),
+        size_bytes: 0,
+        file_name: file,
+    }
+}

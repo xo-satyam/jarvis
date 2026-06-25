@@ -32,6 +32,9 @@ html, body {
   will-change: transform, opacity;
   cursor: grab;
 }
+.orb:active { cursor: grabbing; }
+/* Decorative children must not swallow the drag region on the orb. */
+.core, .ring, #wave, .step { pointer-events: none; }
 
 .core {
   position: absolute;

@@ -2,11 +2,12 @@
 
 use std::sync::Arc;
 
-use jarvis_core::{JarvisManager, Settings};
+use jarvis_core::Settings;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
+use crate::voice::VoiceEngine;
 use crate::AppState;
 
 #[derive(Serialize)]
@@ -34,7 +35,7 @@ pub fn get_state(state: State<AppState>) -> jarvis_core::OrbState {
 
 #[tauri::command]
 pub fn activate(state: State<AppState>) {
-    state.manager.activate();
+    state.voice.trigger();
 }
 
 #[tauri::command]
@@ -68,7 +69,7 @@ pub fn open_menu(app: AppHandle) {
 }
 
 /// Register the global activation hotkey (Plan §2.1 secondary activation).
-pub fn register_hotkey(app: &AppHandle, manager: Arc<JarvisManager>, hotkey: &str) {
+pub fn register_hotkey(app: &AppHandle, voice: Arc<VoiceEngine>, hotkey: &str) {
     let shortcut: Shortcut = match hotkey.parse() {
         Ok(s) => s,
         Err(e) => {
@@ -77,16 +78,13 @@ pub fn register_hotkey(app: &AppHandle, manager: Arc<JarvisManager>, hotkey: &st
         }
     };
     let gs = app.global_shortcut();
-    let mgr = manager.clone();
     let app_handle = app.clone();
     if let Err(e) = gs.on_shortcut(shortcut, move |_app, _sc, event| {
         if event.state() == ShortcutState::Pressed {
-            mgr.activate();
             if let Some(orb) = app_handle.get_webview_window("orb") {
                 let _ = orb.show();
-                let _ = orb.set_focus();
             }
-            let _ = app_handle.emit("jarvis-say", "Listening, sir.");
+            voice.trigger();
         }
     }) {
         tracing::error!("failed to register hotkey: {e}");

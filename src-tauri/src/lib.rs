@@ -8,12 +8,17 @@ use std::sync::Arc;
 use jarvis_core::{platform, JarvisManager, Settings};
 use tauri::Emitter;
 
+mod activation;
 mod commands;
 mod tray;
+mod voice;
+
+use voice::VoiceEngine;
 
 /// Shared app state handed to every command.
 pub struct AppState {
     pub manager: Arc<JarvisManager>,
+    pub voice: Arc<VoiceEngine>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -55,8 +60,8 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .manage(AppState { manager: manager.clone() })
         .setup(move |app| {
+            use tauri::Manager as _;
             let handle = app.handle().clone();
 
             // Wire core orb-state changes → webview events (tiny payloads).
@@ -65,23 +70,31 @@ pub fn run() {
                 let _ = emit_handle.emit("orb-state", state);
             }));
 
-            // Register the activation hotkey + tray icon.
-            tray::setup_tray(app)?;
-            commands::register_hotkey(&handle, manager.clone(), &settings.activation.hotkey);
+            // The voice engine drives every activation (triple-⌘, hotkey, tray).
+            let voice = VoiceEngine::new(manager.clone(), handle.clone());
+            app.manage(AppState { manager: manager.clone(), voice: voice.clone() });
 
-            // Make the orb visible on launch (otherwise the transparent window
-            // shows nothing), park it in the top-right corner, and bring the
-            // control panel forward so there's an immediately usable GUI.
-            use tauri::Manager as _;
+            // Triple-⌘ (macOS) / triple-Ctrl listen-only tap.
+            let tap_voice = voice.clone();
+            activation::spawn_triple_press(settings.activation.triple_press_window_ms, move || {
+                tap_voice.trigger();
+            });
+
+            // Global hotkey + tray icon, both routed to the voice engine.
+            tray::setup_tray(app)?;
+            commands::register_hotkey(&handle, voice.clone(), &settings.activation.hotkey);
+
+            // Make the orb visible on launch and park it top-right (the orb is
+            // the primary UI; the settings panel is reachable from the tray /
+            // right-clicking the orb).
             if let Some(orb) = app.get_webview_window("orb") {
                 position_orb_top_right(&orb);
                 let _ = orb.show();
             }
             manager.wake();
-            if let Some(panel) = app.get_webview_window("panel") {
-                let _ = panel.show();
-                let _ = panel.set_focus();
-            }
+
+            // Greet so the user knows it's live and how to talk to it.
+            manager.speak("JARVIS online. Triple-tap Command to talk to me, sir.");
 
             // Periodic tick: idle model unload + metric refresh.
             let tick_mgr = manager.clone();

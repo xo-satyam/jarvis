@@ -17,6 +17,7 @@ tauri-build = { version = "2", features = [] }
 jarvis-core = { path = "../core" }
 tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
 tauri-plugin-global-shortcut = "2"
+rdev = "0.5"
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
@@ -25,6 +26,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 [features]
 # Forward the heavy native-ML feature flags to the core crate.
 llama = ["jarvis-core/llama"]
-whisper = ["jarvis-core/whisper"]
 piper = ["jarvis-core/piper"]
 audio = ["jarvis-core/audio"]
+whisper = ["jarvis-core/whisper"]
+# Full local voice: triple-⌘ tap + mic capture + whisper STT.
+voice = ["jarvis-core/voice"]

@@ -18,11 +18,11 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
         .menu(&menu)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "listen" => {
-                if let Some(state) = app.try_state::<crate::AppState>() {
-                    state.manager.activate();
-                }
                 if let Some(orb) = app.get_webview_window("orb") {
                     let _ = orb.show();
+                }
+                if let Some(state) = app.try_state::<crate::AppState>() {
+                    state.voice.trigger();
                 }
             }
             "settings" => {

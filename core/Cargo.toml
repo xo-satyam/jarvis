@@ -19,14 +19,18 @@ sha2.workspace = true
 crossbeam-channel.workspace = true
 uuid.workspace = true
 dirs.workspace = true
+cpal = { workspace = true, optional = true }
+whisper-rs = { version = "0.14", optional = true }
 
 [features]
 default = []
 # Heavy native ML backends are opt-in so the core compiles & tests fast.
 llama = []
-whisper = []
 piper = []
-audio = []
+audio = ["dep:cpal"]
+whisper = ["dep:whisper-rs"]
+# Full local voice in/out: mic capture + whisper STT.
+voice = ["audio", "whisper"]
 
 [dev-dependencies]
 tempfile = "3"

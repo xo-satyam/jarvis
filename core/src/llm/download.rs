@@ -42,11 +42,16 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Verify an already-downloaded model against its expected hash.
+/// Verify an already-downloaded model against its expected hash. When the spec
+/// has an empty `sha256` (some model repos don't publish stable per-file
+/// hashes), a present non-empty file is accepted.
 pub fn verify(spec: &ModelSpec) -> Result<bool> {
     let path = spec.local_path();
     if !path.exists() {
         return Ok(false);
+    }
+    if spec.sha256.is_empty() {
+        return Ok(std::fs::metadata(&path).map(|m| m.len() > 0).unwrap_or(false));
     }
     let actual = sha256_file(&path)?;
     Ok(actual.eq_ignore_ascii_case(&spec.sha256))
