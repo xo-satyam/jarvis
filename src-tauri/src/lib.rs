@@ -40,13 +40,22 @@ pub fn run() {
     if !ollama.is_available() {
         ensure_ollama_running();
     }
-    let backend: Box<dyn jarvis_core::llm::LlmBackend> = if ollama.is_available() {
+    let ollama_up = ollama.is_available();
+    let backend: Box<dyn jarvis_core::llm::LlmBackend> = if ollama_up {
         tracing::info!("using Ollama local LLM backend");
         Box::new(ollama)
     } else {
         tracing::info!("Ollama not detected; using offline stub backend");
         Box::new(jarvis_core::llm::StubBackend::default())
     };
+
+    // Make the eyes work out of the box: pull the reasoning + vision models in
+    // the background if they aren't present yet (first run downloads ~5GB once).
+    if ollama_up {
+        let vision_model =
+            std::env::var("JARVIS_VISION_MODEL").unwrap_or_else(|_| "llava".into());
+        ensure_models_in_background(vec!["llama3.2:3b".into(), vision_model]);
+    }
     let manager = JarvisManager::new_with_backend(
         settings.clone(),
         memory_path.to_str().unwrap_or(":memory:"),
@@ -84,6 +93,12 @@ pub fn run() {
                 tap_voice.trigger();
             });
 
+            // Single-⌥: interrupt current listening and restart.
+            let opt_voice = voice.clone();
+            activation::spawn_option_key_listener(move || {
+                opt_voice.interrupt_and_listen();
+            });
+
             // Global hotkey + tray icon, both routed to the voice engine.
             tray::setup_tray(app)?;
             commands::register_hotkey(&handle, voice.clone(), &settings.activation.hotkey);
@@ -105,6 +120,24 @@ pub fn run() {
             std::thread::spawn(move || loop {
                 std::thread::sleep(std::time::Duration::from_secs(30));
                 tick_mgr.tick();
+            });
+
+            // Apply the configured default watch mode on launch (off unless the
+            // user persisted "proactive"/"narrate" in settings).
+            match settings.vision.watch_mode.as_str() {
+                "proactive" => manager.set_ambient_mode(jarvis_core::AmbientMode::Proactive),
+                "narrate" => manager.set_ambient_mode(jarvis_core::AmbientMode::Narrate),
+                _ => {}
+            }
+
+            // Ambient eye: peripheral-vision pass on the configured cadence
+            // (self-gated by the privacy setting, battery, and the watch mode).
+            // Native xcap capture takes ~5ms — no temp files, no CLI overhead.
+            let eye_mgr = manager.clone();
+            let poll = settings.vision.poll_interval_secs.max(1) as u64;
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(poll));
+                eye_mgr.ambient_tick();
             });
 
             Ok(())
@@ -148,6 +181,44 @@ fn ensure_ollama_running() {
         }
     }
     tracing::warn!("ollama did not come online in time; using stub for now");
+}
+
+/// Pull each model in the background if Ollama doesn't already have it, so the
+/// reasoning + vision brains are ready without any manual `ollama pull`. Runs
+/// off the launch thread (downloads are large and slow on first run).
+fn ensure_models_in_background(models: Vec<String>) {
+    use std::process::{Command, Stdio};
+    std::thread::spawn(move || {
+        let host = std::env::var("OLLAMA_HOST")
+            .unwrap_or_else(|_| "http://127.0.0.1:11434".into());
+        // What's already pulled?
+        let installed = jarvis_core::observability::http_client()
+            .get(format!("{host}/api/tags"))
+            .send()
+            .ok()
+            .and_then(|r| r.json::<serde_json::Value>().ok())
+            .map(|v| v["models"].to_string())
+            .unwrap_or_default();
+        for model in models {
+            // Match on the bare name so "llava" satisfies "llava:latest" etc.
+            let base = model.split(':').next().unwrap_or(&model);
+            if installed.contains(base) {
+                tracing::info!("model '{model}' already present");
+                continue;
+            }
+            tracing::info!("pulling model '{model}' in the background…");
+            let status = Command::new("ollama")
+                .arg("pull")
+                .arg(&model)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            match status {
+                Ok(s) if s.success() => tracing::info!("model '{model}' ready"),
+                _ => tracing::warn!("failed to pull model '{model}'"),
+            }
+        }
+    });
 }
 
 /// Park the orb in the top-right corner of the primary monitor (Plan §10.1).

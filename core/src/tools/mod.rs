@@ -5,9 +5,11 @@
 //! and a post-condition verifier; the registry enforces at build time that
 //! every registered tool has a permission entry (Plan §5.4).
 
+pub mod research;
 pub mod system;
 pub mod files;
 pub mod web;
+pub mod vision;
 
 use std::collections::HashMap;
 
@@ -84,6 +86,17 @@ impl ToolRegistry {
         // Files
         reg.register(Box::new(files::FileReadTool));
         reg.register(Box::new(files::FileSearchTool));
+        // Vision (eyes)
+        reg.register(Box::new(vision::ActiveAppTool));
+        reg.register(Box::new(vision::ReadSelectionTool));
+        reg.register(Box::new(vision::ScreenTextTool));
+        reg.register(Box::new(vision::ScreenErrorTool));
+        reg.register(Box::new(vision::DescribeScreenTool));
+        // Search selected
+        reg.register(Box::new(web::WebSearchSelectedTool));
+        // Research
+        reg.register(Box::new(research::ResearchTool));
+        reg.register(Box::new(research::ResearchSelectedTool));
         reg
     }
 

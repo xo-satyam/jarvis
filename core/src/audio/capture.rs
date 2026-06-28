@@ -60,8 +60,8 @@ impl CaptureSession {
     }
 }
 
-/// Downmix to mono and linearly resample to `dst_rate`. Good enough for STT;
-/// whisper.cpp will not resample for us so we must hit 16kHz exactly.
+/// Downmix to mono and linearly resample to `dst_rate`. whisper.cpp requires
+/// exactly 16kHz mono PCM.
 fn downmix_resample(data: &[f32], channels: usize, src_rate: u32, dst_rate: u32) -> Vec<f32> {
     let mono: Vec<f32> = if channels <= 1 {
         data.to_vec()
@@ -73,12 +73,17 @@ fn downmix_resample(data: &[f32], channels: usize, src_rate: u32, dst_rate: u32)
     if src_rate == dst_rate {
         return mono;
     }
-    let ratio = dst_rate as f32 / src_rate as f32;
-    let out_len = (mono.len() as f32 * ratio) as usize;
-    (0..out_len)
-        .map(|i| {
-            let src_idx = (i as f32 / ratio) as usize;
-            mono.get(src_idx).copied().unwrap_or(0.0)
-        })
-        .collect()
+    let ratio = src_rate as f32 / dst_rate as f32;
+    let out_len = (mono.len() as f32 / ratio).ceil() as usize;
+    let mut out = Vec::with_capacity(out_len);
+    for i in 0..out_len {
+        let src_pos = i as f32 * ratio;
+        let src_idx = src_pos as usize;
+        let next_idx = (src_idx + 1).min(mono.len().saturating_sub(1));
+        let frac = src_pos - src_idx as f32;
+        let a = mono[src_idx];
+        let b = mono[next_idx];
+        out.push(a + frac * (b - a));
+    }
+    out
 }

@@ -29,6 +29,8 @@ pub fn http_client() -> &'static Client {
 }
 
 /// Performance budgets (Plan §13.5) in milliseconds — used to flag violations.
+/// Smart Vision Plan: separate budgets per stage so LLaVA calls don't trigger
+/// false warnings.
 pub fn budget_ms(stage: &str) -> Option<u64> {
     Some(match stage {
         "hotkey_to_mic" => 20,
@@ -37,8 +39,10 @@ pub fn budget_ms(stage: &str) -> Option<u64> {
         "stt_finalize" => 500,
         "llm_first_token_3b" => 800,
         "llm_first_token_8b" => 1500,
-        "vision_first_token" => 1500,
-        "screen_capture" => 100,
+        "vision_first_token" => 8_000,
+        "vision_complete" => 20_000,
+        "ocr_extract" => 1_000,
+        "screen_capture" => 500,
         "tts_first_audio" => 100,
         _ => return None,
     })

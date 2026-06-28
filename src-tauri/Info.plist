@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Spoken to the user when macOS asks for each permission. Clear, honest
+	     copy is required for App Store / notarized distribution. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>JARVIS listens only after you activate it (triple-tap Command), to transcribe your spoken commands entirely on-device.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>JARVIS uses automation to read the active window and to open or control the apps you ask it to.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>JARVIS does not use the camera; this is present only to satisfy framework requirements.</string>
+	<!-- Menu-bar / orb app: no Dock icon, no app-switcher entry. -->
+	<key>LSUIElement</key>
+	<true/>
+	<key>LSMinimumSystemVersion</key>
+	<string>11.0</string>
+</dict>
+</plist>

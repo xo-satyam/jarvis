@@ -10,12 +10,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use jarvis_core::JarvisManager;
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
+// `Emitter::emit` is only called from the voice-gated listen loop.
+#[cfg(feature = "voice")]
+use tauri::Emitter;
 
 pub struct VoiceEngine {
     manager: Arc<JarvisManager>,
+    // Used by the voice-gated listen loop to emit mic level / heard text.
+    #[cfg_attr(not(feature = "voice"), allow(dead_code))]
     app: AppHandle,
     busy: AtomicBool,
+    restart: AtomicBool,
     #[cfg(feature = "voice")]
     stt: std::sync::Mutex<Option<jarvis_core::audio::whisper::WhisperStt>>,
 }
@@ -26,6 +32,7 @@ impl VoiceEngine {
             manager,
             app,
             busy: AtomicBool::new(false),
+            restart: AtomicBool::new(false),
             #[cfg(feature = "voice")]
             stt: std::sync::Mutex::new(None),
         })
@@ -39,6 +46,25 @@ impl VoiceEngine {
             self.manager.stop_speaking();
             return;
         }
+        self.manager.activate();
+        let me = self.clone();
+        std::thread::spawn(move || {
+            me.run_once();
+            me.busy.store(false, Ordering::SeqCst);
+        });
+    }
+
+    /// Interrupt the current session and restart listening immediately.
+    /// Called from the Option-key listener.
+    pub fn interrupt_and_listen(self: &Arc<Self>) {
+        self.restart.store(true, Ordering::SeqCst);
+        self.manager.stop_speaking();
+        // Spin until the old run_once() exits (listen_once checks the flag).
+        while self.busy.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        self.busy.store(true, Ordering::SeqCst);
+        self.restart.store(false, Ordering::SeqCst);
         self.manager.activate();
         let me = self.clone();
         std::thread::spawn(move || {
@@ -108,8 +134,15 @@ impl VoiceEngine {
         if self.stt.lock().unwrap().is_some() {
             return Ok(());
         }
-        let model = self.manager.settings.read().voice.stt_model.clone();
-        let spec = whisper_model_spec(&format!("{model}.en"));
+        let (model, lang) = {
+            let s = self.manager.settings.read();
+            (s.voice.stt_model.clone(), s.voice.stt_language.clone())
+        };
+        // English (or "auto") uses the smaller, faster `.en` model; any other
+        // language needs the multilingual model (no `.en` suffix).
+        let multilingual = !matches!(lang.to_lowercase().as_str(), "" | "auto" | "en" | "english");
+        let spec_name = if multilingual { model.clone() } else { format!("{model}.en") };
+        let spec = whisper_model_spec(&spec_name);
         // First run: the model isn't on disk yet — tell the user we're fetching
         // it so the wait isn't silent.
         if !jarvis_core::llm::download::verify(&spec).unwrap_or(false) {
@@ -122,7 +155,8 @@ impl VoiceEngine {
             let _ = app.emit("model-download", pct);
         })
         .map_err(|e| e.to_string())?;
-        let stt = WhisperStt::load(path.to_str().ok_or("bad model path")?)
+        let lang = if multilingual { lang.as_str() } else { "en" };
+        let stt = WhisperStt::load_with_lang(path.to_str().ok_or("bad model path")?, lang)
             .map_err(|e| e.to_string())?;
         *self.stt.lock().unwrap() = Some(stt);
         Ok(())
@@ -147,6 +181,10 @@ impl VoiceEngine {
         let started = Instant::now();
 
         loop {
+            // Check for interrupt/restart signal (Option key press).
+            if self.restart.load(Ordering::SeqCst) {
+                return Ok(String::new());
+            }
             match session.frames.recv_timeout(Duration::from_millis(250)) {
                 Ok(frame) => {
                     let level = rms(&frame);
@@ -172,13 +210,17 @@ impl VoiceEngine {
         let _ = self.app.emit("mic-level", 0.0);
         self.manager.set_state(OrbState::Thinking);
 
-        let trimmed = Vad::trim_silence(&buf, 0.01, 1024).to_vec();
-        if trimmed.is_empty() {
+        let pcm = Vad::trim_silence(&buf, 0.01, 1024).to_vec();
+        if pcm.is_empty() {
             return Ok(String::new());
         }
         let mut guard = self.stt.lock().unwrap();
         let stt = guard.as_mut().ok_or("stt not loaded")?;
-        stt.transcribe(&trimmed).map_err(|e| e.to_string())
+        // The whisper context is kept warm across utterances; each call creates
+        // a fresh decode state internally, so there's no accuracy drift to
+        // reload for. (Previously the model was needlessly reloaded from disk
+        // every 3 transcriptions — pure waste.)
+        stt.transcribe(&pcm).map_err(|e| e.to_string())
     }
 }
 

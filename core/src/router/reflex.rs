@@ -42,6 +42,14 @@ const PARAM_PREFIXES: &[(&str, &str)] = &[
     ("weather in", "web.weather"),
     ("weather for", "web.weather"),
     ("weather", "web.weather"),
+    ("search about", "web.search_selected"),
+    ("deep dive into", "research.run"),
+    ("deep dive", "research.run"),
+    ("research about", "research.run"),
+    ("research on", "research.run"),
+    ("research", "research.run"),
+    ("tell me more about", "research.run"),
+    ("tell me about", "research.run"),
     ("search for", "web.search"),
     ("search", "web.search"),
     ("google", "web.search"),
@@ -113,6 +121,10 @@ impl ReflexEngine {
             ("whats weather today", "web.weather"),
             ("weather today", "web.weather"),
             ("forecast", "web.weather"),
+            ("google this", "web.search_selected"),
+            ("google that", "web.search_selected"),
+            ("search this", "web.search_selected"),
+            ("search that", "web.search_selected"),
         ];
         for (k, v) in entries {
             exact.insert(*k, *v);

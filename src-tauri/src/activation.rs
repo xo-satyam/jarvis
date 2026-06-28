@@ -70,6 +70,69 @@ where
     });
 }
 
+/// macOS: a listen-only CGEvent tap that fires `on_interrupt` once per
+/// Option-key rising edge. Used to restart the listening session.
+#[cfg(target_os = "macos")]
+pub fn spawn_option_key_listener<F>(on_interrupt: F)
+where
+    F: Fn() + Send + Sync + 'static,
+{
+    use std::sync::Mutex;
+
+    use core_foundation::runloop::{kCFRunLoopCommonModes, CFRunLoop};
+    use core_graphics::event::{
+        CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType,
+        CGEventFlags,
+    };
+
+    std::thread::spawn(move || {
+        let prev_opt = Mutex::new(false);
+
+        let tap = CGEventTap::new(
+            CGEventTapLocation::HID,
+            CGEventTapPlacement::HeadInsertEventTap,
+            CGEventTapOptions::ListenOnly,
+            vec![CGEventType::FlagsChanged],
+            move |_proxy, _etype, event| {
+                let opt_down = event.get_flags().contains(CGEventFlags::CGEventFlagAlternate);
+                let mut prev = prev_opt.lock().unwrap();
+                if opt_down && !*prev {
+                    on_interrupt();
+                }
+                *prev = opt_down;
+                None
+            },
+        );
+
+        match tap {
+            Ok(tap) => match tap.mach_port.create_runloop_source(0) {
+                Ok(source) => {
+                    let run_loop = CFRunLoop::get_current();
+                    unsafe {
+                        run_loop.add_source(&source, kCFRunLoopCommonModes);
+                    }
+                    tap.enable();
+                    tracing::info!("Option-key listener active (interrupt+relisten)");
+                    CFRunLoop::run_current();
+                }
+                Err(_) => tracing::error!("failed to create option-key run-loop source"),
+            },
+            Err(_) => tracing::error!(
+                "could not create Option-key CGEvent tap — grant Accessibility / Input Monitoring"
+            ),
+        }
+    });
+}
+
+/// Non-macOS stub for the Option key listener.
+#[cfg(not(target_os = "macos"))]
+pub fn spawn_option_key_listener<F>(_on_interrupt: F)
+where
+    F: Fn() + Send + Sync + 'static,
+{
+    tracing::info!("Option-key interrupt listener not available on this OS");
+}
+
 // ---------------- Windows / Linux ----------------
 // Triple-modifier tapping needs a per-OS event monitor we haven't wired yet
 // off macOS; the global hotkey (Ctrl+Alt+Space) is the activation path there.

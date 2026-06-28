@@ -5,33 +5,51 @@
 //! sandboxed and notarized builds. Richer native APIs (NSSpeechSynthesizer,
 //! NSWorkspace, SMAppService) can replace these behind the same traits.
 
-use std::process::Command;
+use std::process::{Child, Command};
+use std::sync::Mutex;
 
 use super::{AppControl, AutoStart, Clipboard, SystemTts};
 use crate::error::{JarvisError, Result};
 
-pub struct Platform;
+pub struct Platform {
+    /// The currently-speaking `say` process, so barge-in kills only *our*
+    /// speech (not every `say` on the system, as `killall` would).
+    say: Mutex<Option<Child>>,
+}
 
 impl Platform {
     pub fn new() -> Self {
-        Platform
+        Platform { say: Mutex::new(None) }
+    }
+}
+
+impl Default for Platform {
+    fn default() -> Self {
+        Platform::new()
     }
 }
 
 impl SystemTts for Platform {
     fn speak(&self, text: &str, speed: f32) -> Result<()> {
+        // Cut any speech already in flight (latest utterance wins).
+        self.stop();
         // `say` rate is words-per-minute; 175 ≈ natural. Scale by speed.
         let rate = (175.0 * speed).clamp(90.0, 360.0) as u32;
-        Command::new("say")
+        let child = Command::new("say")
             .args(["-r", &rate.to_string(), text])
             .spawn()
             .map_err(|e| JarvisError::TtsExhausted(format!("`say` failed: {e}")))?;
+        *self.say.lock().unwrap() = Some(child);
         Ok(())
     }
 
     fn stop(&self) {
-        // Terminate any in-flight `say` for barge-in.
-        let _ = Command::new("killall").arg("say").output();
+        // Terminate our in-flight `say` for barge-in; reap it so it doesn't
+        // linger as a zombie.
+        if let Some(mut child) = self.say.lock().unwrap().take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 

@@ -32,6 +32,11 @@ pub enum ControlIntent {
     ExitAgentMode,
     FullPower,
     ConserveBattery,
+    /// Proactive watching — speak up only on errors/dialogs.
+    WatchScreen,
+    /// Live narration — describe the screen aloud as it changes.
+    NarrateScreen,
+    StopWatching,
 }
 
 pub struct Router {
@@ -107,6 +112,21 @@ fn control_intent(norm: &str) -> Option<ControlIntent> {
         "exit agent mode" | "leave agent mode" => Some(ControlIntent::ExitAgentMode),
         "full power" => Some(ControlIntent::FullPower),
         "conserve battery" | "save battery" => Some(ControlIntent::ConserveBattery),
+        // NB: matched against normalize() output — fillers like "an"/"the" are
+        // already stripped ("keep an eye on my screen" → "keep eye on my screen").
+        "keep eye on my screen" | "keep eye on screen" | "watch my screen"
+        | "watch screen" | "keep watching" | "keep eye out"
+        | "keep eye on things" | "watch out for me" => {
+            Some(ControlIntent::WatchScreen)
+        }
+        // Live narration — distinct verb so it doesn't collide with the
+        // one-shot "describe my screen" vision command.
+        "narrate my screen" | "narrate screen" | "narrate" | "keep narrating"
+        | "start narrating" | "narrate everything" | "live narration"
+        | "narrate what you see" => Some(ControlIntent::NarrateScreen),
+        "stop watching" | "stop watching my screen" | "stop looking"
+        | "look away" | "stop watching screen" | "stop narrating"
+        | "stop the narration" | "quiet down" => Some(ControlIntent::StopWatching),
         _ => None,
     }
 }
@@ -117,6 +137,44 @@ fn control_intent(norm: &str) -> Option<ControlIntent> {
 fn fuzzy_intent(raw: &str) -> Option<ReflexAction> {
     let n = normalize::normalize_keep_args(raw); // lowercase, apostrophes dropped
     let has = |w: &str| n.contains(w);
+
+    // ---- Vision (eyes) intents take priority over general ones ----
+    // Errors first — most specific cue, answered by the OCR fast path.
+    if has("this error") || has("the error") || has("explain this error")
+        || has("read the error") || has("whats wrong") || has("what error")
+        || has("error mean")
+    {
+        return Some(ReflexAction::Fixed("vision.screen_error"));
+    }
+    // Active app/window — OS API, no capture.
+    if has("what app") || has("which app") || has("what window") || has("current app")
+        || has("whats in focus") || has("app is this")
+    {
+        return Some(ReflexAction::Fixed("vision.active_app"));
+    }
+    // Read-aloud of OCR'd text (fast path, no model): explicit "read the …".
+    if has("read my screen") || has("read the screen") || has("read this page")
+        || has("read the page") || has("read everything") || has("what does this say")
+    {
+        return Some(ReflexAction::Fixed("vision.screen_text"));
+    }
+    // Read the current selection (clipboard copy, no capture).
+    if has("read that") || has("read this") || has("read it") || has("read selection")
+        || has("read the selected") || has("read aloud") || has("what did i select")
+        || has("read out")
+    {
+        return Some(ReflexAction::Fixed("vision.read_selection"));
+    }
+    // Deep understanding → vision brain (LLaVA). Pass the full question through.
+    if has("on my screen") || has("on the screen") || has("on screen")
+        || has("describe my screen") || has("describe this") || has("describe the")
+        || has("see my screen") || has("look at my screen") || has("whats on screen")
+        || has("find the") || has("where is the") || has("explain this chart")
+        || has("explain this graph") || has("what does this") || has("what am i looking at")
+        || has("what is this image") || has("whats this image")
+    {
+        return Some(ReflexAction::Param { command: "vision.describe", arg: raw.trim().to_string() });
+    }
 
     if has("weather") || has("forecast") || has("temperature") {
         let loc = extract_location(&n);
@@ -147,6 +205,26 @@ fn fuzzy_intent(raw: &str) -> Option<ReflexAction> {
     if has("volume down") || has("quieter") || has("turn it down") || has("turn down") {
         return Some(ReflexAction::Fixed("system.volume_down"));
     }
+    // Research commands (catch patterns that don't start with "research" prefix).
+    if has("explain this") || has("explain that")
+        || has("tell me more about this") || has("tell me more about that")
+        || has("find out more about") || has("what does this mean")
+        || has("look at this and research")
+    {
+        return Some(ReflexAction::Param { command: "research.run", arg: raw.trim().to_string() });
+    }
+    // Search selected text in browser.
+    if has("search about this") || has("search this") || has("search about that")
+        || has("research this") || has("research about this")
+        || has("google this") || has("look this up")
+        || has("research it") || has("research that")
+        || has("research about it") || has("research about that")
+        || has("research on it") || has("research on this")
+        || has("search about it") || has("search about on")
+    {
+        return Some(ReflexAction::Fixed("web.search_selected"));
+    }
+
     // "open/launch <app>" embedded anywhere ("can you open safari").
     for marker in [" open ", " launch ", "open ", "launch "] {
         if let Some(idx) = n.find(marker) {
@@ -218,7 +296,45 @@ mod tests {
     #[test]
     fn screen_questions_route_to_vision() {
         let r = Router::new();
-        assert!(matches!(r.route("what does this error mean"), Route::Vision { .. }));
+        // Error questions take the OCR fast path (capture → classify → explain).
+        assert!(matches!(
+            r.route("what does this error mean"),
+            Route::Reflex(ReflexAction::Fixed("vision.screen_error"))
+        ));
+        // Deep-understanding questions hit the vision brain (LLaVA).
+        assert!(matches!(
+            r.route("whats on my screen"),
+            Route::Reflex(ReflexAction::Param { command: "vision.describe", .. })
+        ));
+        // A bare screen cue with no reflex match still routes to the vision pipeline.
+        assert!(matches!(r.route("what is this"), Route::Vision { .. }));
+    }
+
+    #[test]
+    fn ambient_watch_toggles_route_to_control() {
+        let r = Router::new();
+        // "an" is a filler word — normalize strips it, so the control arm must
+        // match the stripped form. Regression guard for the routing bug.
+        assert_eq!(
+            r.route("keep an eye on my screen"),
+            Route::Control(ControlIntent::WatchScreen)
+        );
+        assert_eq!(r.route("watch my screen"), Route::Control(ControlIntent::WatchScreen));
+        assert_eq!(r.route("stop watching"), Route::Control(ControlIntent::StopWatching));
+        assert_eq!(r.route("look away"), Route::Control(ControlIntent::StopWatching));
+    }
+
+    #[test]
+    fn narrate_routes_to_control_not_oneshot_describe() {
+        let r = Router::new();
+        assert_eq!(r.route("narrate my screen"), Route::Control(ControlIntent::NarrateScreen));
+        assert_eq!(r.route("start narrating"), Route::Control(ControlIntent::NarrateScreen));
+        assert_eq!(r.route("stop narrating"), Route::Control(ControlIntent::StopWatching));
+        // The one-shot describe must still reach the vision brain, not narration.
+        assert!(matches!(
+            r.route("describe my screen"),
+            Route::Reflex(ReflexAction::Param { command: "vision.describe", .. })
+        ));
     }
 
     #[test]

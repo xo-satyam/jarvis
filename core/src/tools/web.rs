@@ -105,3 +105,121 @@ impl Tool for WebSearchTool {
         Ok(ToolOutput::ok(summary))
     }
 }
+
+/// Read the current selection from clipboard. macOS only: uses Cmd+C via
+/// Accessibility then pbpaste. Waits 250ms for the clipboard to settle.
+#[cfg(target_os = "macos")]
+fn selected_text() -> Option<String> {
+    use std::process::Command;
+    crate::tools::vision::osascript(
+        r#"tell application "System Events" to keystroke "c" using command down"#,
+    );
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    let out = Command::new("pbpaste").output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if text.is_empty() { None } else { Some(text) }
+}
+
+/// Whether a query argument is just a selection reference ("this", "that", "it")
+/// rather than a concrete search topic.
+#[cfg(target_os = "macos")]
+fn is_selection_ref(s: &str) -> bool {
+    let s = s.trim();
+    if matches!(s, "this" | "that" | "it") {
+        return true;
+    }
+    let phrases = [
+        "on web", "on the web", "in browser", "in my browser",
+        "it on web", "it on the web", "this on web", "that on web",
+        "this on the web", "that on the web",
+        "on it", "on this", "on that",
+        "about it", "about this", "about that",
+    ];
+    phrases.contains(&s)
+}
+
+/// Resolve the search query: prefer the passed arg unless it's a selection
+/// reference, in which case fall back to reading the clipboard selection.
+#[cfg(target_os = "macos")]
+fn resolve_search_query(a: &ToolArgs) -> String {
+    if let Some(arg) = a.text.as_deref() {
+        let trimmed = arg.trim();
+        if !trimmed.is_empty() && !is_selection_ref(trimmed) {
+            return trimmed.to_string();
+        }
+    }
+    selected_text().unwrap_or_default()
+}
+
+/// Perform a DuckDuckGo instant-answer search (synchronous, blocking HTTP).
+#[cfg(target_os = "macos")]
+fn duck_search_sync(query: &str) -> String {
+    let client = crate::observability::http_client();
+    let url = "https://api.duckduckgo.com/";
+    let resp = match client
+        .get(url)
+        .header("User-Agent", "JARVIS/0.1.0")
+        .query(&[("q", query), ("format", "json"), ("no_html", "1")])
+        .send()
+    {
+        Ok(r) => r,
+        Err(_) => return format!("I searched for '{query}' but couldn't reach the web, sir."),
+    };
+    let json: serde_json::Value = match resp.json() {
+        Ok(j) => j,
+        Err(_) => return format!("I searched for '{query}' but got a strange response, sir."),
+    };
+    let abstract_text = json
+        .get("AbstractText")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty());
+    let answer = json.get("Answer").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+    answer
+        .or(abstract_text)
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| format!("I searched for '{query}' but found no instant answer, sir."))
+}
+
+/// Search the selected text — reads the selection (or uses the provided query)
+/// and returns spoken results via DuckDuckGo. Also opens Google in the browser.
+pub struct WebSearchSelectedTool;
+
+impl Tool for WebSearchSelectedTool {
+    fn command(&self) -> &'static str {
+        "web.search_selected"
+    }
+    fn risk(&self) -> ToolRisk {
+        ToolRisk { base: 0.2, destructive: false }
+    }
+    fn execute(&self, a: &ToolArgs) -> Result<ToolOutput> {
+        #[cfg(target_os = "macos")]
+        {
+            let query = resolve_search_query(a);
+            if query.is_empty() {
+                return Ok(ToolOutput::ok("I don't see any text selected, sir."));
+            }
+            let encoded = urlencode_query(&query);
+            let url = format!("https://www.google.com/search?q={encoded}");
+            let _ = crate::platform::current_open_url(&url);
+            let result = duck_search_sync(&query);
+            Ok(ToolOutput::ok(result))
+        }
+        #[cfg(not(target_os = "macos"))]
+        Ok(ToolOutput::unverified("Search selected isn't wired on this OS yet, sir."))
+    }
+}
+
+/// Query string percent-encoding (spaces → %20, encode special chars).
+fn urlencode_query(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 3);
+    for b in s.bytes() {
+        match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            b' ' => out.push_str("%20"),
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}

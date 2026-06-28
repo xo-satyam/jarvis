@@ -28,8 +28,9 @@ pub mod plugins;
 pub mod observability;
 pub mod platform;
 pub mod power;
+pub mod research;
 
 pub use error::{JarvisError, Recovery, Result};
-pub use manager::JarvisManager;
+pub use manager::{AmbientMode, JarvisManager};
 pub use settings::Settings;
 pub use state::{OrbState, OrbStateName};

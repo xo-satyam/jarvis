@@ -20,6 +20,7 @@ pub struct Settings {
     pub voice: Voice,
     pub models: Models,
     pub privacy: Privacy,
+    pub vision: Vision,
     pub appearance: Appearance,
     pub plugins: Plugins,
     pub advanced: Advanced,
@@ -48,6 +49,9 @@ pub struct Voice {
     pub system_tts_fallback: bool,
     /// Trailing-silence end-of-speech threshold (toggle mode).
     pub silence_ms: u64,
+    /// Language for speech-to-text (whisper supports multiple languages)
+    /// Use "auto" for automatic language detection, or specific language code like "en", "hi", "ta", "te", etc.
+    pub stt_language: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -67,6 +71,24 @@ pub struct Privacy {
     pub conversation_history_enabled: bool,
     pub analytics_enabled: bool,
     pub crash_reports_enabled: bool,
+}
+
+/// Realtime screen-watching behaviour (Smart Vision Plan §4).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Vision {
+    /// Watch mode applied on launch: "off" | "proactive" | "narrate".
+    /// Changed at runtime by voice ("keep an eye out" / "narrate my screen" /
+    /// "stop watching").
+    pub watch_mode: String,
+    /// Seconds between peripheral-vision samples (the ambient poll cadence).
+    pub poll_interval_secs: u32,
+    /// Minimum seconds between spoken narrations in narrate mode (LLaVA is slow,
+    /// so we rate-limit to avoid talking over ourselves).
+    pub narrate_min_gap_secs: u32,
+    /// Minimum seconds between proactive alerts (errors/dialogs) so JARVIS
+    /// doesn't nag every few seconds.
+    pub proactive_alert_gap_secs: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -102,6 +124,7 @@ impl Default for Settings {
             voice: Voice::default(),
             models: Models::default(),
             privacy: Privacy::default(),
+            vision: Vision::default(),
             appearance: Appearance::default(),
             plugins: Plugins::default(),
             advanced: Advanced::default(),
@@ -126,12 +149,13 @@ impl Default for Voice {
     fn default() -> Self {
         Voice {
             stt_provider: "whisper".into(),
-            stt_model: "base".into(),
+            stt_model: "small".into(),
             tts_provider: "piper".into(),
             tts_voice: "en_GB-alan-medium".into(),
             tts_speed: 1.0,
             system_tts_fallback: true,
             silence_ms: 1500,
+            stt_language: "auto".into(),
         }
     }
 }
@@ -155,6 +179,17 @@ impl Default for Privacy {
             conversation_history_enabled: true,
             analytics_enabled: false,
             crash_reports_enabled: true,
+        }
+    }
+}
+
+impl Default for Vision {
+    fn default() -> Self {
+        Vision {
+            watch_mode: "off".into(),
+            poll_interval_secs: 1,
+            narrate_min_gap_secs: 8,
+            proactive_alert_gap_secs: 60,
         }
     }
 }
@@ -254,7 +289,8 @@ impl Settings {
         if self.models.context_size < 2048 {
             self.models.context_size = 8192; // plan: 8192 minimum floor
         }
-        if !matches!(self.voice.stt_model.as_str(), "tiny" | "base" | "small") {
+        if !matches!(self.voice.stt_model.as_str(), "tiny" | "small") {
+            // Upgrade "base" → "small" for existing users; reject anything else.
             self.voice.stt_model = d.voice.stt_model.clone();
         }
         if self.appearance.orb_size_px < 64 || self.appearance.orb_size_px > 256 {
@@ -263,6 +299,13 @@ impl Settings {
         if self.activation.sleep_timer_seconds < 30 {
             self.activation.sleep_timer_seconds = d.activation.sleep_timer_seconds;
         }
+        if !matches!(self.vision.watch_mode.as_str(), "off" | "proactive" | "narrate") {
+            self.vision.watch_mode = d.vision.watch_mode.clone();
+        }
+        self.vision.poll_interval_secs = self.vision.poll_interval_secs.clamp(1, 10);
+        self.vision.narrate_min_gap_secs = self.vision.narrate_min_gap_secs.clamp(3, 120);
+        self.vision.proactive_alert_gap_secs =
+            self.vision.proactive_alert_gap_secs.clamp(15, 600);
         if !matches!(
             self.advanced.log_level.as_str(),
             "trace" | "debug" | "info" | "warn" | "error"
@@ -288,6 +331,7 @@ const KNOWN_TOP_KEYS: &[&str] = &[
     "voice",
     "models",
     "privacy",
+    "vision",
     "appearance",
     "plugins",
     "advanced",
@@ -319,7 +363,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(s.voice.tts_speed, 1.0);
-        assert_eq!(s.voice.stt_model, "base");
+        assert_eq!(s.voice.stt_model, "small");
         assert_eq!(s.models.context_size, 8192);
         assert_eq!(s.models.reasoning_tier, "3b");
     }

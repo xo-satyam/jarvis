@@ -19,8 +19,13 @@ sha2.workspace = true
 crossbeam-channel.workspace = true
 uuid.workspace = true
 dirs.workspace = true
+xcap = "0.9"
+image = { version = "0.25", default-features = false, features = ["png"] }
 cpal = { workspace = true, optional = true }
 whisper-rs = { version = "0.14", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
 
 [features]
 default = []
@@ -32,5 +37,3 @@ whisper = ["dep:whisper-rs"]
 # Full local voice in/out: mic capture + whisper STT.
 voice = ["audio", "whisper"]
 
-[dev-dependencies]
-tempfile = "3"
