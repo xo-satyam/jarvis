@@ -21,6 +21,7 @@ serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+parking_lot.workspace = true
 
 [features]
 # Forward the heavy native-ML feature flags to the core crate.

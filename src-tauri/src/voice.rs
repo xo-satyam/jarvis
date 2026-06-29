@@ -22,8 +22,10 @@ pub struct VoiceEngine {
     app: AppHandle,
     busy: AtomicBool,
     restart: AtomicBool,
+    // parking_lot::Mutex never poisons, so a panic while transcribing can't
+    // cascade into every later lock — `.lock()` returns the guard directly.
     #[cfg(feature = "voice")]
-    stt: std::sync::Mutex<Option<jarvis_core::audio::whisper::WhisperStt>>,
+    stt: parking_lot::Mutex<Option<jarvis_core::audio::whisper::WhisperStt>>,
 }
 
 impl VoiceEngine {
@@ -34,7 +36,7 @@ impl VoiceEngine {
             busy: AtomicBool::new(false),
             restart: AtomicBool::new(false),
             #[cfg(feature = "voice")]
-            stt: std::sync::Mutex::new(None),
+            stt: parking_lot::Mutex::new(None),
         })
     }
 
@@ -131,7 +133,7 @@ impl VoiceEngine {
         use jarvis_core::audio::{whisper::WhisperStt, whisper_model_spec};
         use jarvis_core::llm::download::download_and_verify;
 
-        if self.stt.lock().unwrap().is_some() {
+        if self.stt.lock().is_some() {
             return Ok(());
         }
         let (model, lang) = {
@@ -158,7 +160,7 @@ impl VoiceEngine {
         let lang = if multilingual { lang.as_str() } else { "en" };
         let stt = WhisperStt::load_with_lang(path.to_str().ok_or("bad model path")?, lang)
             .map_err(|e| e.to_string())?;
-        *self.stt.lock().unwrap() = Some(stt);
+        *self.stt.lock() = Some(stt);
         Ok(())
     }
 
@@ -211,10 +213,15 @@ impl VoiceEngine {
         self.manager.set_state(OrbState::Thinking);
 
         let pcm = Vad::trim_silence(&buf, 0.01, 1024).to_vec();
-        if pcm.is_empty() {
+        // Require real speech of meaningful length before invoking whisper.
+        // Without this, a brief cough/click (any_speech flips true, then silence
+        // ends the loop) yields a sub-half-second clip that whisper "transcribes"
+        // into a phantom phrase like "Thank you." Drop it instead.
+        const MIN_SPEECH_SAMPLES: usize = 6_400; // 0.4s at 16kHz
+        if !any_speech || pcm.len() < MIN_SPEECH_SAMPLES {
             return Ok(String::new());
         }
-        let mut guard = self.stt.lock().unwrap();
+        let mut guard = self.stt.lock();
         let stt = guard.as_mut().ok_or("stt not loaded")?;
         // The whisper context is kept warm across utterances; each call creates
         // a fresh decode state internally, so there's no accuracy drift to

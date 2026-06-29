@@ -1,7 +1,10 @@
 /target
 **/target
 /src-tauri/gen
+# Ignore generated icon variants, but keep the canonical icon.icns the macOS
+# bundle references (CI release builds need it checked in).
 /src-tauri/icons/*.icns
+!/src-tauri/icons/icon.icns
 /src-tauri/icons/*.ico
 *.db
 *.db-wal

@@ -29,6 +29,62 @@ fn read_only() -> ToolRisk {
 pub const CAPTURE_COMMANDS: &[&str] =
     &["vision.screen_text", "vision.screen_error", "vision.describe"];
 
+// ---------------- macOS TCC permission preflight ----------------
+//
+// On macOS a process WITHOUT Screen Recording permission still gets a frame from
+// CGDisplayCreateImage — a black or wallpaper-only one — with NO error. Feeding
+// that to LLaVA produces confident hallucinations ("made-up answers"). We
+// preflight the permission so we can refuse honestly instead of guessing.
+#[cfg(target_os = "macos")]
+pub mod macos_perms {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    // CoreGraphics screen-capture access (macOS 10.15+). Not exposed by the
+    // `core-graphics` crate, so we link the symbols directly. The framework is
+    // already linked transitively via `xcap`.
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGPreflightScreenCaptureAccess() -> bool;
+        fn CGRequestScreenCaptureAccess() -> bool;
+    }
+    // AXIsProcessTrusted() reports Accessibility (synthetic keystrokes / window
+    // reads). Lives in the ApplicationServices umbrella framework.
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        fn AXIsProcessTrusted() -> bool;
+    }
+
+    /// True if this process already holds Screen Recording permission.
+    pub fn screen_recording_granted() -> bool {
+        unsafe { CGPreflightScreenCaptureAccess() }
+    }
+
+    /// True if this process is a trusted Accessibility client.
+    pub fn accessibility_granted() -> bool {
+        unsafe { AXIsProcessTrusted() }
+    }
+
+    /// Ask macOS to register us in (and prompt for) the Screen Recording list.
+    /// Idempotent; only the first call surfaces the system dialog. We fire it at
+    /// most once so a denied user isn't nagged on every frame.
+    pub fn request_screen_recording_once() {
+        static ASKED: AtomicBool = AtomicBool::new(false);
+        if !ASKED.swap(true, Ordering::SeqCst) {
+            unsafe {
+                CGRequestScreenCaptureAccess();
+            }
+        }
+    }
+}
+
+/// Honest, actionable message shown when we can't actually see the screen —
+/// returned in place of a hallucinated description.
+#[cfg(target_os = "macos")]
+const NO_SCREEN_PERMISSION_MSG: &str =
+    "I can't see your screen yet, sir. Please grant JARVIS (or your terminal, if \
+     you launched me from one) Screen Recording permission in System Settings → \
+     Privacy & Security → Screen Recording, then quit and reopen me.";
+
 // ---------------- active app / window ----------------
 
 /// Get the frontmost app name, window title, and (for browsers) URL.
@@ -117,19 +173,27 @@ impl Tool for ReadSelectionTool {
     fn execute(&self, _a: &ToolArgs) -> Result<ToolOutput> {
         #[cfg(target_os = "macos")]
         {
-            // Copy the current selection (needs Accessibility, already granted
-            // for the activation tap), then read it back from the clipboard.
+            // Sending ⌘C needs Accessibility. Without it the keystroke silently
+            // no-ops and pbpaste returns whatever was *already* on the clipboard
+            // — i.e. we'd read stale, unrelated text as if it were the selection.
+            // Preflight the grant so we fail honestly instead.
+            if !macos_perms::accessibility_granted() {
+                return Ok(ToolOutput::unverified(
+                    "I can't read your selection yet, sir — please grant JARVIS (or your \
+                     terminal) Accessibility permission in System Settings → Privacy & \
+                     Security → Accessibility.",
+                ));
+            }
+            // Snapshot the clipboard, copy the selection, then confirm it actually
+            // changed. If it didn't, nothing was selected (don't read stale text).
+            let before = pbpaste();
             osascript(r#"tell application "System Events" to keystroke "c" using command down"#);
-            std::thread::sleep(std::time::Duration::from_millis(180));
-            let text = Command::new("pbpaste")
-                .output()
-                .ok()
-                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-                .unwrap_or_default();
-            if text.is_empty() {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let after = pbpaste();
+            if after.trim().is_empty() || after == before {
                 return Ok(ToolOutput::ok("I don't see any selected text, sir."));
             }
-            let spoken = truncate(&text, 600);
+            let spoken = truncate(&after, 600);
             return Ok(ToolOutput::ok(spoken));
         }
         #[cfg(not(target_os = "macos"))]
@@ -397,6 +461,12 @@ fn base64_encode(data: &[u8]) -> String {
 #[cfg(target_os = "macos")]
 fn capture_rgba() -> std::result::Result<(u32, u32, Vec<u8>), String> {
     use xcap::Monitor;
+    // Preflight: macOS hands back a blank frame (no error) without this grant.
+    // Refuse up front so we never reason on an image we didn't really capture.
+    if !macos_perms::screen_recording_granted() {
+        macos_perms::request_screen_recording_once();
+        return Err(NO_SCREEN_PERMISSION_MSG.into());
+    }
     let monitors = Monitor::all().map_err(|e| {
         format!("Screen capture failed: {e}. Please grant Screen Recording permission in System Settings.")
     })?;
@@ -407,7 +477,27 @@ fn capture_rgba() -> std::result::Result<(u32, u32, Vec<u8>), String> {
     let image = primary
         .capture_image()
         .map_err(|e| format!("Screen capture failed: {e}"))?;
-    Ok((image.width(), image.height(), image.into_raw()))
+    let (w, h, rgba) = (image.width(), image.height(), image.into_raw());
+    // Belt-and-suspenders: even with the grant reported, a genuinely blank
+    // (solid-color) frame means the capture didn't represent the real screen —
+    // don't pass it on to OCR/LLaVA where it would be hallucinated over.
+    if frame_is_blank(w, h, &rgba) {
+        return Err(NO_SCREEN_PERMISSION_MSG.into());
+    }
+    Ok((w, h, rgba))
+}
+
+/// Is the captured frame effectively a single flat color? Computed from the 8×8
+/// luma grid's variance. A real screen always carries some structure (menu bar,
+/// cursor, window chrome), so near-zero variance signals a failed/blank capture
+/// rather than legitimate content. Threshold is deliberately tiny to avoid false
+/// positives on dark full-screen apps.
+fn frame_is_blank(width: u32, height: u32, rgba: &[u8]) -> bool {
+    let luma = rgba_to_luma_8x8(width, height, rgba);
+    let n = luma.len() as i64;
+    let mean = luma.iter().map(|&v| v as i64).sum::<i64>() / n;
+    let var = luma.iter().map(|&v| (v as i64 - mean).pow(2)).sum::<i64>() / n;
+    var < 4 // stddev < 2 over a 0..255 range → essentially a flat frame
 }
 
 /// Downscale RGBA pixels so the longest side is ≤ 1280px (720p-class).
@@ -526,6 +616,16 @@ pub fn capture_fingerprint() -> Option<u64> {
     None
 }
 
+/// Read the current clipboard text (empty string on failure).
+#[cfg(target_os = "macos")]
+fn pbpaste() -> String {
+    Command::new("pbpaste")
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default()
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn osascript(script: &str) -> Option<String> {
     let o = Command::new("osascript").arg("-e").arg(script).output().ok()?;
@@ -618,6 +718,28 @@ mod tests {
     #[test]
     fn describe_is_a_capture_command() {
         assert!(CAPTURE_COMMANDS.contains(&"vision.describe"));
+    }
+
+    #[test]
+    fn blank_frames_are_detected_real_ones_are_not() {
+        // A solid black frame (permission-denied capture) → blank.
+        let black = vec![0u8; 32 * 32 * 4];
+        assert!(frame_is_blank(32, 32, &black));
+        // A solid mid-gray frame → still blank (no structure).
+        let gray = vec![128u8; 32 * 32 * 4];
+        assert!(frame_is_blank(32, 32, &gray));
+        // A frame with a bright top half and dark bottom half → real content.
+        let mut split = vec![0u8; 32 * 32 * 4];
+        for y in 0..16 {
+            for x in 0..32 {
+                let i = (y * 32 + x) * 4;
+                split[i] = 240;
+                split[i + 1] = 240;
+                split[i + 2] = 240;
+                split[i + 3] = 255;
+            }
+        }
+        assert!(!frame_is_blank(32, 32, &split));
     }
 
     #[test]

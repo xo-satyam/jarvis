@@ -117,8 +117,25 @@ embedded inference engine. With no features and no Ollama, JARVIS uses a
 deterministic stub LLM and the OS system voice — so the full pipeline
 (activate → route → tool → reply → orb state) works end-to-end for testing.
 
-First voice run downloads the whisper model (~75–150 MB) and, on macOS,
-requires **Accessibility** (for triple-⌘) and **Microphone** permissions.
+First voice run downloads the whisper model (~75–150 MB).
+
+### macOS permissions (important)
+
+macOS grants these to the app that **launches** the binary — your terminal when
+you use `./run.sh`, or "JARVIS" once bundled. Run `./run.sh perms` to open all
+three panes:
+
+| Permission | Needed for | If missing |
+|------------|-----------|------------|
+| **Microphone** | speech capture | "I couldn't access the microphone" |
+| **Accessibility** | triple-⌘ activation, *read selection* | triple-⌘ won't fire; selection reads stale text |
+| **Screen Recording** | *what's on my screen?*, OCR | **macOS returns a blank frame with no error, so the vision model hallucinates** — JARVIS now detects this and says so instead of guessing |
+
+> **The #1 "JARVIS makes things up about my screen" cause is missing Screen
+> Recording permission.** A bare `cargo run` binary usually doesn't have it.
+> Grant it (to your terminal, or the bundled app), then **fully quit and relaunch**
+> — macOS only re-checks the grant on process start. JARVIS logs the status of
+> each permission at startup.
 
 ---
 

@@ -2267,6 +2267,7 @@ dependencies = [
  "core-foundation 0.10.1",
  "core-graphics 0.24.0",
  "jarvis-core",
+ "parking_lot",
  "serde",
  "serde_json",
  "tauri",

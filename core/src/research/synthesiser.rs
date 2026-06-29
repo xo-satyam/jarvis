@@ -78,9 +78,44 @@ Rules:
         .and_then(|v| v.as_str())
         .ok_or_else(|| crate::error::JarvisError::Other("no response from synthesis LLM".into()))?;
 
+    let fields = parse_synthesis(text)?;
+
+    let result = ResearchResult {
+        id: uuid::Uuid::new_v4().to_string(),
+        topic: topic.to_string(),
+        trigger,
+        source_text,
+        summary: fields.summary,
+        key_facts: fields.key_facts,
+        deep_context: fields.deep_context,
+        practical_examples: fields.practical_examples,
+        related_topics: fields.related_topics,
+        sources: to_source_refs(sources),
+        confidence: fields.confidence,
+        depth,
+        duration_ms: start.elapsed().as_millis() as u64,
+    };
+
+    Ok(result)
+}
+
+/// The synthesis fields extracted from the LLM's JSON reply.
+struct SynthFields {
+    summary: String,
+    key_facts: Vec<String>,
+    deep_context: String,
+    practical_examples: Vec<String>,
+    related_topics: Vec<String>,
+    confidence: f32,
+}
+
+/// Parse the model's JSON reply into structured fields. Local models often
+/// wrap JSON in markdown code fences, so we retry after stripping them; missing
+/// fields fall back to sensible defaults rather than failing the whole result.
+/// Kept pure (no network/uuid/clock) so the brittle parsing is unit-testable.
+fn parse_synthesis(text: &str) -> Result<SynthFields> {
     let parsed: serde_json::Value = serde_json::from_str(text)
         .or_else(|_| {
-            // Try to extract JSON from markdown code fences
             let cleaned = text
                 .trim_start_matches("```json")
                 .trim_start_matches("```")
@@ -88,46 +123,66 @@ Rules:
                 .trim();
             serde_json::from_str(cleaned)
         })
-        .map_err(|e| crate::error::JarvisError::Other(format!(
-            "synthesis LLM returned invalid JSON: {e}\nRaw: {text}"
-        )))?;
+        .map_err(|e| {
+            crate::error::JarvisError::Other(format!(
+                "synthesis LLM returned invalid JSON: {e}\nRaw: {text}"
+            ))
+        })?;
 
-    let summary = parsed.get("summary").and_then(|v| v.as_str()).unwrap_or("No summary available.").to_string();
-    let key_facts: Vec<String> = parsed
-        .get("key_facts")
-        .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
-        .unwrap_or_default();
-    let deep_context = parsed.get("deep_context").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let practical_examples: Vec<String> = parsed
-        .get("practical_examples")
-        .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
-        .unwrap_or_default();
-    let related_topics: Vec<String> = parsed
-        .get("related_topics")
-        .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
-        .unwrap_or_default();
-    let confidence = parsed.get("confidence").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32;
-
-    let result = ResearchResult {
-        id: uuid::Uuid::new_v4().to_string(),
-        topic: topic.to_string(),
-        trigger,
-        source_text,
-        summary,
-        key_facts,
-        deep_context,
-        practical_examples,
-        related_topics,
-        sources: to_source_refs(sources),
-        confidence,
-        depth,
-        duration_ms: start.elapsed().as_millis() as u64,
+    let str_array = |key: &str| -> Vec<String> {
+        parsed
+            .get(key)
+            .and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+            .unwrap_or_default()
     };
 
-    Ok(result)
+    Ok(SynthFields {
+        summary: parsed
+            .get("summary")
+            .and_then(|v| v.as_str())
+            .unwrap_or("No summary available.")
+            .to_string(),
+        key_facts: str_array("key_facts"),
+        deep_context: parsed.get("deep_context").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        practical_examples: str_array("practical_examples"),
+        related_topics: str_array("related_topics"),
+        confidence: parsed.get("confidence").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_clean_json() {
+        let text = r#"{"summary":"S","key_facts":["a","b"],"confidence":0.9}"#;
+        let f = parse_synthesis(text).expect("valid");
+        assert_eq!(f.summary, "S");
+        assert_eq!(f.key_facts, vec!["a", "b"]);
+        assert!((f.confidence - 0.9).abs() < 1e-6);
+    }
+
+    #[test]
+    fn strips_markdown_code_fences() {
+        let text = "```json\n{\"summary\":\"fenced\"}\n```";
+        let f = parse_synthesis(text).expect("valid after fence strip");
+        assert_eq!(f.summary, "fenced");
+    }
+
+    #[test]
+    fn missing_fields_fall_back_to_defaults() {
+        let f = parse_synthesis("{}").expect("empty object is valid json");
+        assert_eq!(f.summary, "No summary available.");
+        assert!(f.key_facts.is_empty());
+        assert!((f.confidence - 0.5).abs() < 1e-6); // default confidence
+    }
+
+    #[test]
+    fn truly_malformed_text_is_an_error() {
+        assert!(parse_synthesis("not json at all <<<").is_err());
+    }
 }
 
 fn build_sources_json(sources: &[FetchedSource]) -> String {

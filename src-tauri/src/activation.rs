@@ -14,8 +14,9 @@ pub fn spawn_triple_press<F>(window_ms: u64, on_activate: F)
 where
     F: Fn() + Send + Sync + 'static,
 {
-    use std::sync::Mutex;
     use std::time::Instant;
+
+    use parking_lot::Mutex;
 
     use core_foundation::runloop::{kCFRunLoopCommonModes, CFRunLoop};
     use core_graphics::event::{
@@ -35,11 +36,11 @@ where
             vec![CGEventType::FlagsChanged],
             move |_proxy, _etype, event| {
                 let cmd_down = event.get_flags().contains(CGEventFlags::CGEventFlagCommand);
-                let mut prev = prev_cmd.lock().unwrap();
+                let mut prev = prev_cmd.lock();
                 if cmd_down && !*prev {
                     // rising edge → a Command press
                     let now_ms = start.elapsed().as_millis() as u64;
-                    if detector.lock().unwrap().on_press(now_ms) {
+                    if detector.lock().on_press(now_ms) {
                         on_activate();
                     }
                 }
@@ -77,7 +78,7 @@ pub fn spawn_option_key_listener<F>(on_interrupt: F)
 where
     F: Fn() + Send + Sync + 'static,
 {
-    use std::sync::Mutex;
+    use parking_lot::Mutex;
 
     use core_foundation::runloop::{kCFRunLoopCommonModes, CFRunLoop};
     use core_graphics::event::{
@@ -95,7 +96,7 @@ where
             vec![CGEventType::FlagsChanged],
             move |_proxy, _etype, event| {
                 let opt_down = event.get_flags().contains(CGEventFlags::CGEventFlagAlternate);
-                let mut prev = prev_opt.lock().unwrap();
+                let mut prev = prev_opt.lock();
                 if opt_down && !*prev {
                     on_interrupt();
                 }

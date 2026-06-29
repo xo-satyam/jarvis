@@ -30,9 +30,56 @@ pub fn run() {
         )
         .init();
 
+    // Surface panics (e.g. in the voice/activation threads) through the log
+    // pipeline instead of letting them vanish to stderr, then chain the default
+    // hook so the backtrace still prints.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}", l.file(), l.line()))
+            .unwrap_or_else(|| "unknown".into());
+        let msg = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "<non-string panic payload>".into());
+        tracing::error!(panic.location = %location, panic.message = %msg, "thread panicked");
+        default_hook(info);
+    }));
+
     let settings = Settings::load();
     let memory_path = platform::data_dir().join("memory.db");
     std::fs::create_dir_all(platform::data_dir()).ok();
+
+    // Surface macOS permission state at startup. Missing Screen Recording is the
+    // #1 cause of "JARVIS makes up what's on my screen" — without it the OS hands
+    // back a blank frame and the vision model hallucinates. Log it loudly so it's
+    // obvious rather than silent.
+    #[cfg(target_os = "macos")]
+    {
+        use jarvis_core::tools::vision::macos_perms;
+        if !macos_perms::screen_recording_granted() {
+            tracing::warn!(
+                "Screen Recording permission NOT granted — screen vision will be \
+                 disabled until you grant it (System Settings → Privacy & Security \
+                 → Screen Recording) and restart. Launching from a terminal? Grant \
+                 it to the terminal app."
+            );
+        } else {
+            tracing::info!("Screen Recording permission: granted");
+        }
+        if !macos_perms::accessibility_granted() {
+            tracing::warn!(
+                "Accessibility permission NOT granted — triple-⌘ activation and \
+                 'read selection' need it (System Settings → Privacy & Security → \
+                 Accessibility)."
+            );
+        } else {
+            tracing::info!("Accessibility permission: granted");
+        }
+    }
 
     // Pick a real local LLM (Ollama). If it's installed but not running, start
     // `ollama serve` automatically so JARVIS reasons without manual setup.
@@ -56,12 +103,25 @@ pub fn run() {
             std::env::var("JARVIS_VISION_MODEL").unwrap_or_else(|_| "llava".into());
         ensure_models_in_background(vec!["llama3.2:3b".into(), vision_model]);
     }
-    let manager = JarvisManager::new_with_backend(
+    let manager = match JarvisManager::new_with_backend(
         settings.clone(),
         memory_path.to_str().unwrap_or(":memory:"),
         backend,
-    )
-    .expect("failed to start JARVIS core");
+    ) {
+        Ok(m) => m,
+        Err(e) => {
+            // Can't start the core (e.g. unwritable data dir / corrupt DB) —
+            // fail with a clear message and a non-zero exit instead of a panic
+            // backtrace the user can't act on.
+            tracing::error!("failed to start JARVIS core: {e}");
+            eprintln!(
+                "JARVIS could not start: {e}\n\
+                 Check that the data directory is writable: {}",
+                memory_path.display()
+            );
+            std::process::exit(1);
+        }
+    };
 
     // Speak replies aloud through the OS system voice (Piper when enabled).
     manager.set_tts_backend(Box::new(jarvis_core::audio::SystemTtsBackend::new(
@@ -153,7 +213,11 @@ pub fn run() {
             commands::activate,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running JARVIS");
+        .unwrap_or_else(|e| {
+            tracing::error!("fatal error while running JARVIS: {e}");
+            eprintln!("JARVIS exited with a fatal error: {e}");
+            std::process::exit(1);
+        });
 }
 
 /// If the `ollama` binary is installed but the server isn't up, launch

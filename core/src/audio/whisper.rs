@@ -93,6 +93,19 @@ impl SttBackend for WhisperStt {
         params.set_print_progress(false);
         params.set_print_realtime(false);
         params.set_print_timestamps(false);
+        // --- Anti-hallucination (whisper.cpp emits phantom phrases like
+        // "Thank you." / "you" / "[BLANK_AUDIO]" on silence or near-silence) ---
+        // Each utterance is independent push-to-talk audio, so don't seed the
+        // decoder with the previous segment's tokens (that's what makes it loop
+        // into "thanks for watching"-style hallucinations).
+        params.set_no_context(true);
+        // Greedy/deterministic decode — no temperature sampling drift.
+        params.set_temperature(0.0);
+        // Suppress blank outputs and non-speech tokens.
+        params.set_suppress_blank(true);
+        params.set_suppress_nst(true);
+        // Treat a segment as silence (and drop it) above this no-speech prob.
+        params.set_no_speech_thold(0.6);
         // Use available cores but leave headroom for the UI.
         let threads = (std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4) as i32 - 1).max(1);
         params.set_n_threads(threads);
@@ -110,6 +123,60 @@ impl SttBackend for WhisperStt {
                 out.push_str(&seg);
             }
         }
-        Ok(out.trim().to_string())
+        let text = out.trim().to_string();
+        // Final guard: even with the params above, silence sometimes decodes to a
+        // single stock phrase. Drop those rather than acting on a phantom command.
+        if is_hallucination(&text) {
+            return Ok(String::new());
+        }
+        Ok(text)
+    }
+}
+
+/// Known whisper hallucinations on silence/noise — phrases the model emits when
+/// there's no real speech. Matched case-insensitively against the full result so
+/// we never route a phantom utterance into the command pipeline.
+fn is_hallucination(text: &str) -> bool {
+    let t = text
+        .trim()
+        .trim_matches(|c: char| c.is_ascii_punctuation() || c.is_whitespace())
+        .to_lowercase();
+    if t.is_empty() {
+        return true;
+    }
+    const JUNK: &[&str] = &[
+        "you",
+        "thank you",
+        "thanks",
+        "thank you very much",
+        "thanks for watching",
+        "thank you for watching",
+        "please subscribe",
+        "bye",
+        "bye bye",
+        "okay",
+        "ok",
+        "blank_audio",
+        "silence",
+        "music",
+        "applause",
+        "you you",
+        "i'm sorry",
+    ];
+    JUNK.contains(&t.as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_hallucination;
+
+    #[test]
+    fn filters_silence_phantoms_keeps_real_speech() {
+        for junk in ["Thank you.", "you", "[BLANK_AUDIO]", "  ", "Thanks for watching!", "."] {
+            assert!(is_hallucination(junk), "should drop phantom: {junk:?}");
+        }
+        for real in ["open safari", "what's on my screen", "thank you for opening safari"] {
+            assert!(!is_hallucination(real), "should keep real speech: {real:?}");
+        }
     }
 }

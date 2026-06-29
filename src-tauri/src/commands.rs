@@ -74,7 +74,15 @@ pub fn register_hotkey(app: &AppHandle, voice: Arc<VoiceEngine>, hotkey: &str) {
         Ok(s) => s,
         Err(e) => {
             tracing::warn!("invalid hotkey '{hotkey}': {e}; falling back to Ctrl+Alt+Space");
-            "Ctrl+Alt+Space".parse().expect("fallback hotkey parses")
+            match "Ctrl+Alt+Space".parse() {
+                Ok(s) => s,
+                Err(e) => {
+                    // The hard-coded fallback is a valid accelerator, so this is
+                    // effectively unreachable — but never panic over a hotkey.
+                    tracing::error!("fallback hotkey failed to parse: {e}; activation hotkey disabled");
+                    return;
+                }
+            }
         }
     };
     let gs = app.global_shortcut();

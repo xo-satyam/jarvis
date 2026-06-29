@@ -379,4 +379,12 @@ mod tests {
         let s = Settings::from_json_str(r#"{"config_version":1,"bogus":true}"#).unwrap();
         assert_eq!(s.config_version, 1);
     }
+
+    #[test]
+    fn malformed_json_is_error_not_panic() {
+        // A corrupt config file must surface as Err so `load()` can fall back to
+        // defaults rather than crashing on startup.
+        assert!(Settings::from_json_str("not valid json {{{").is_err());
+        assert!(Settings::from_json_str("").is_err());
+    }
 }

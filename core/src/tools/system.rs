@@ -34,7 +34,10 @@ impl Tool for TimeTool {
         let msg = match local {
             Some(t) => format!("It's {t}, sir."),
             None => {
-                let secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+                let secs = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs();
                 format!("It's {:02}:{:02} UTC, sir.", (secs / 3600) % 24, (secs / 60) % 60)
             }
         };

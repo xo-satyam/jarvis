@@ -1,0 +1,48 @@
+name: Release
+
+# Build unsigned macOS bundles when a version tag is pushed, and attach them to
+# a GitHub Release. Code signing / notarization are intentionally not configured
+# (no Apple Developer account) — see the README for how to open unsigned builds.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    name: macOS bundle
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+
+      # Builds the .app + .dmg (default features — no whisper/llama, so the
+      # release is the lightweight stub-LLM build users extend with Ollama).
+      # Creates/updates a GitHub Release for the tag and uploads the artifacts.
+      - name: Build and release (unsigned)
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: src-tauri
+          tagName: ${{ github.ref_name }}
+          releaseName: "JARVIS ${{ github.ref_name }}"
+          releaseDraft: true
+          prerelease: false
+          releaseBody: |
+            Unsigned macOS build. To open: right-click the app → **Open**, or run
+            `xattr -dr com.apple.quarantine /Applications/JARVIS.app`.
+
+            Requires [Ollama](https://ollama.com) for real reasoning
+            (`ollama pull llama3.2:3b`). See the README for details.
